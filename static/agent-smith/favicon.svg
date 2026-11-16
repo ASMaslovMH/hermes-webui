@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title"><title id="title">Агент Смит — персональный favicon</title>
+  <rect x="0" y="0" width="128" height="128" rx="27" fill="#06110b"/>
+  <rect x="5" y="5" width="118" height="118" rx="22" fill="#0b1c11" stroke="#285336" stroke-width="1"/>
+  <path d="M21 128 L27 109 L46 101 L82 101 L101 109 L107 128 Z" fill="#182e1c"/>
+  <path d="M50 98 L78 98 L83 110 L65 126 L45 110 Z" fill="#cddfca"/>
+  <path d="M61 111 L68 111 L73 128 L57 128 Z" fill="#06110b"/>
+  <path d="M28 54 C26 33 40 17 62 15 C84 13 101 29 101 53 L99 75 L91 94 L75 109 Q65 116 55 109 L38 93 L29 72 Z" fill="#c8dbc0"/>
+  <path d="M80 20 C94 27 102 40 101 53 L99 75 L91 94 L75 109 L64 113 L78 90 L87 66 C91 45 88 29 80 20 Z" fill="#91ac87"/>
+  <path d="M28 57 C25 43 30 30 39 24 C33 36 33 44 34 54 Z" fill="#5f7a53"/>
+  <path d="M94 29 Q104 42 99 59 L94 53 Q97 41 94 29 Z" fill="#57734e"/>
+  <path d="M28 53 L59 56 L58 68 Q54 76 42 74 L31 70 Z" fill="#031009"/>
+  <path d="M70 56 L101 53 L98 70 L85 74 Q73 76 71 68 Z" fill="#031009"/>
+  <path d="M59 60 Q65 57 71 60" fill="none" stroke="#031009" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M29 54 L58 57" fill="none" stroke="#5aff9d" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M71 57 L100 54" fill="none" stroke="#5aff9d" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M65 71 L61 85 L68 85" fill="none" stroke="#6b8a67" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M55 103 Q65 105 75 103" fill="none" stroke="#40543a" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="101" cy="76" r="3.5" fill="#48d581"/>
+  <path d="M63 89 C57 84 50 85 46 90 C40 96 34 97 32 91 C29 96 32 102 38 101 C46 100 50 95 57 95 L63 95 L65 91 Z" fill="#263c26"/>
+  <path d="M65 89 C71 84 78 85 82 90 C88 96 94 97 96 91 C99 96 96 102 90 101 C82 100 78 95 71 95 L65 95 L63 91 Z" fill="#263c26"/>
+  <path d="M62 108 L67 108 L65 112 Z" fill="#48613f"/>
+</svg>

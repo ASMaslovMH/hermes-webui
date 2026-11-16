@@ -1,0 +1,83 @@
+/* One instance-wide palette, shared by the app, login and auxiliary pages.
+   No remote fonts, code rain, motion, or changes to runtime/approval semantics. */
+:root:root:root[data-agent-smith="on"] {
+  color-scheme: dark;
+  --bg: #090e0c;
+  --surface: #111a16;
+  --surface2: #18241e;
+  --surface-subtle: #0d1511;
+  --sidebar: #0b120e;
+  --sidebar-text: #e7eee9;
+  --text: #e7eee9;
+  --text2: #cad8ce;
+  --strong: #f0f6f1;
+  --muted: #9bafa3;
+  --accent: #70e69a;
+  --accent2: #a5f3bf;
+  --accent3: #58bfa5;
+  --accent-contrast: #09160e;
+  --accent-hover: #9af0b8;
+  --accent-text: #70e69a;
+  --accent-rgb: 112, 230, 154;
+  --accent-bg: rgba(112,230,154,.09);
+  --accent-bg-strong: rgba(112,230,154,.18);
+  --border: #293c30;
+  --border2: #3b5544;
+  --hover-bg: #1a2b21;
+  --code-bg: #080d0a;
+  --code-text: #d3e3d7;
+  --code-inline-bg: #19271e;
+  --pre-bg: #080d0a;
+  --pre-text: #d3e3d7;
+  --input-bg: #111a16;
+  --user-bubble: #1c3023;
+  --assistant-bubble: #111a16;
+  --success: #70e69a;
+  --warning: #f0c77f;
+  --danger: #ff9295;
+  --info: #9ccfdc;
+  --link: #9af0b8;
+  --selection: rgba(112,230,154,.25);
+  --focus-ring: rgba(112,230,154,.45);
+  --panel: #111a16;
+  --panel2: #18241e;
+  --line: #293c30;
+  --track: #293c30;
+  --warn: #f0c77f;
+  --blue: #9ccfdc;
+}
+:root[data-agent-smith="on"] body {background:var(--bg);color:var(--text);}
+:root[data-agent-smith="on"] ::selection {background:var(--selection);}
+:root[data-agent-smith="on"] .app-titlebar-icon,
+:root[data-agent-smith="on"] .empty-logo,
+:root[data-agent-smith="on"] .sidebar-header .logo,
+
+:root[data-agent-smith="on"] body:has(#login-form) .logo {
+  background:var(--sidebar) url('portrait.svg?v=personal-1') center/contain no-repeat;
+  color:transparent;border-radius:22%;box-shadow:none;
+}
+:root[data-agent-smith="on"] .app-titlebar-icon {width:28px;height:28px;flex:0 0 28px;}
+:root[data-agent-smith="on"] .empty-logo {width:104px;height:104px;margin-inline:auto;}
+:root[data-agent-smith="on"] .app-titlebar-icon > *,
+:root[data-agent-smith="on"] .empty-logo > * {visibility:hidden;}
+/* The old local-only animated mascot is suppressed, not deleted or reconfigured. */
+:root[data-agent-smith="on"] #hwx-assistant-avatar-overlay,
+:root[data-agent-smith="on"] #hwx-assistant-avatar-titlebar-btn {display:none;}
+:root[data-agent-smith="on"] #skinPickerGrid .skin-pick-btn:not([data-skin-val="agent-smith"]),
+:root[data-agent-smith="on"] #themePickerGrid .theme-pick-btn:not([data-theme-val="dark"]) {display:none;}
+.agent-smith-scope {color:var(--muted);font-size:12px;line-height:1.5;margin:8px 0;}
+:root[data-agent-smith="on"] .eyebrow::before {content:'';display:inline-block;width:28px;height:28px;margin-right:10px;vertical-align:middle;background:url('portrait.svg?v=personal-1') center/contain no-repeat;}
+:root[data-agent-smith="on"] .sa-body,
+:root[data-agent-smith="on"] .sa-page,
+:root[data-agent-smith="on"] .sa-widget {color:var(--text);}
+:root[data-agent-smith="on"] :is(.sa-panel,.sa-job,.sa-count,.sa-widget-link,.sa-toast) {background:var(--surface);border-color:var(--border);color:var(--text);}
+:root[data-agent-smith="on"] :is(.sa-muted,.sa-small,.sa-eyebrow,.sa-session,.sa-empty,.sa-note,.sa-page dt,.sa-count span,.sa-feed time) {color:var(--muted);}
+:root[data-agent-smith="on"] :is(.sa-page a,.sa-page summary) {color:var(--link);}
+:root[data-agent-smith="on"] .sa-button {background:var(--accent-bg);border-color:var(--border2);color:var(--accent);min-height:44px;}
+:root[data-agent-smith="on"] .sa-note {border-color:var(--border2);}
+:root[data-agent-smith="on"] .sa-note strong {color:var(--text);}
+:root[data-agent-smith="on"] body:has(#login-form) .card {background:var(--surface);border-color:var(--border);}
+:root[data-agent-smith="on"] body:has(#login-form) .sub {color:var(--muted);}
+:root[data-agent-smith="on"] body:has(#login-form) input {background:var(--bg);color:var(--text);border-color:var(--border2);min-height:44px;}
+:root[data-agent-smith="on"] body:has(#login-form) button {background:var(--accent-bg);color:var(--accent);border-color:var(--border2);min-height:44px;}
+:root[data-agent-smith="on"] body:has(#login-form) input:focus {border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-bg);}

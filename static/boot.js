@@ -1079,6 +1079,19 @@ function _micOriginNeedsSecureContext(){
   return protocol==='http:'&&!_micIsLocalhostOrLoopback(loc.hostname);
 }
 
+function _micToastKeyForCaptureError(error){
+  if(_micOriginNeedsSecureContext()) return 'mic_insecure_origin';
+  const name=String((error&&error.name)||'');
+  if(name==='NotAllowedError'||name==='PermissionDeniedError'||name==='SecurityError'){
+    const ua=String(navigator.userAgent||'');
+    return /Android/i.test(ua)&&(/\bwv\b/.test(ua)||/MasslvrAI\//.test(ua))
+      ?'mic_denied_android_app':'mic_denied';
+  }
+  if(name==='NotFoundError'||name==='DevicesNotFoundError'||name==='OverconstrainedError') return 'mic_device_unavailable';
+  if(name==='NotReadableError'||name==='TrackStartError') return 'mic_device_busy';
+  return null;
+}
+
 function _micToastKeyForRecognitionError(error){
   if((error==='not-allowed'||error==='service-not-allowed'||error==='audio-capture')
       && _micOriginNeedsSecureContext()){
@@ -1658,7 +1671,8 @@ function _micToastKeyForRecognitionError(error){
       _isRecording=false;
       window._micPendingSend=false;
       _stopTracks();
-      showToast(t(_micToastKeyForRecognitionError('not-allowed')||'mic_denied'));
+      const messageKey=_micToastKeyForCaptureError(err);
+      showToast(messageKey?t(messageKey):t('mic_error')+String((err&&err.name)||'unknown'));
     }
   }
 
@@ -3409,6 +3423,8 @@ let _onSystemThemeChange=null;
 let _resolvedThemeBaseDark=false;
 
 function _normalizeAppearance(theme,skin){
+  const instance=typeof window!=='undefined'&&window.AgentSmithAppearance;
+  if(instance&&instance.enabled) return {theme:instance.theme,skin:instance.skin};
   const rawTheme=typeof theme==='string'?theme.trim().toLowerCase():'';
   const rawSkin=typeof skin==='string'?skin.trim().toLowerCase():'';
   const legacy=_LEGACY_THEME_MAP[rawTheme];
@@ -4023,6 +4039,7 @@ window._mirrorSpeechSettingsFromServer=_mirrorSpeechSettingsFromServer;
     window._defaultMessageMode=_persistDefaultMessageMode(s.default_message_mode||s.busy_input_mode);
     window._showBusyPlaceholderHint=!!s.show_busy_placeholder_hint;
     window._newChatOnWorkspaceSwitch=!!s.new_chat_on_workspace_switch;  // #5473 opt-in
+    window._newChatFromDefaultWorkspace=(s.new_chat_from_default_workspace!==false);  // local: "+" starts in default workspace
     window._sessionEndlessScrollEnabled=!!s.session_endless_scroll;
     // #6819: persist the resolved auto-follow value into the global mirror.
     // The mirror is NOT profile-keyed (the backend setting is one global

@@ -318,7 +318,8 @@ def test_frontend_session_list_sorts_effective_streaming_rows_first():
 
 def test_frontend_session_date_buckets_use_runtime_sort_timestamp():
     src = (pathlib.Path(__file__).parent.parent / "static" / "sessions.js").read_text(encoding="utf-8")
-    loop_start = src.index("for(const s of unpinned){")
+    # Status rows (including active pins) are partitioned before date grouping.
+    loop_start = src.index("for(const s of idleItems){")
     loop_body = src[loop_start:src.index("if(curItems.length) groups.push", loop_start)]
 
     assert "const ts=_sessionSortTimestampMs(s);" in loop_body

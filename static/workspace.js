@@ -1034,7 +1034,14 @@ async function loadDir(path, opts={}){
     }
     if(!preservePreview&&typeof clearPreview==='function'){
       if(typeof _previewDirty!=='undefined'&&_previewDirty){
-        showConfirmDialog({title:t('unsaved_confirm'),message:'',confirmLabel:'Discard',danger:true,focusCancel:true}).then(ok=>{if(ok)clearPreview({keepPanelOpen:true});});
+        showConfirmDialog({
+          title:t('unsaved_confirm'),
+          message:t('unsaved_changes_lost'),
+          cancelLabel:t('unsaved_stay'),
+          confirmLabel:t('unsaved_leave'),
+          danger:true,
+          focusCancel:true
+        }).then(ok=>{if(ok)clearPreview({keepPanelOpen:true});});
       }else{
         clearPreview({keepPanelOpen:true});
       }

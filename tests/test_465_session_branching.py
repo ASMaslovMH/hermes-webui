@@ -353,11 +353,11 @@ def test_branch_nested_fork_rows_keep_session_actions():
         "Nested fork rows should expose the same rename entry point as top-level rows"
 
 
-def test_branch_nested_fork_search_results_auto_expand():
-    """Nested fork hits should stay visible while sidebar search is active."""
+def test_branch_nested_fork_search_results_require_explicit_expansion():
+    """Search must not opt users into displaying child process rows."""
     src = _read('static/sessions.js')
-    assert "(_expandedChildSessionKeys.has(lineageKey)||!!searchQueryRaw)" in src, \
-        "Search-active fork matches should auto-expand their nested child group"
+    assert '_sidebarChildRowsExpanded(s)' in src
+    assert '(_expandedChildSessionKeys.has(lineageKey)||!!searchQueryRaw)' not in src
 
 
 def test_branch_nested_fork_rows_render_their_own_state_indicator():

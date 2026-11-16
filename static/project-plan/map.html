@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <meta name="referrer" content="same-origin">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'">
+  <title>Карта системы · Hermes</title>
+  <link rel="stylesheet" href="map.css">
+  <script src="core.js" defer></script>
+  <script src="map-core.js" defer></script>
+  <script src="map.js" defer></script>
+</head>
+<body data-loaded="false">
+  <main class="shell">
+    <header>
+      <div><p class="eyebrow">HERMES / ОБЩАЯ КАРТИНА</p><h1>Карта системы</h1><p class="sub">Что где настроено, как обновляется и что осталось.</p></div>
+      <nav aria-label="Навигация"><a class="button quiet" href="../../">К чату ↗</a><a class="button quiet" href="index.html">Общий план</a><button class="button" id="refresh" type="button">Обновить</button></nav>
+    </header>
+    <div class="statusline"><span id="syncStatus" role="status" aria-live="polite">Загрузка карты…</span><span>Чтение раз в минуту · Дананг, UTC+7</span></div>
+    <div id="errorBanner" role="alert" hidden></div>
+    <section class="intro" aria-label="Как читать карту">
+      <p><strong>Нажми на узел</strong> — размещение, обновления, текущий этап и задачи.</p>
+      <p>Статусы работ из общего плана, <strong>не live-монитор</strong>. Линии — связи; пунктир — backup или ещё не настроенная связь.</p>
+    </section>
+    <section id="mainFlow" class="main-flow" aria-label="Основной путь обновления кода"></section>
+    <div class="legend" aria-label="Условные обозначения"><span class="badge done">✓ Работы закрыты</span><span class="badge in_progress">◐ Есть открытые работы</span><span class="badge blocked">! Есть блокер</span><span class="badge todo">○ Не начато</span><span class="badge deferred">↗ Отложено</span></div>
+    <section id="mapCanvas" class="map-canvas" aria-label="Узлы и связи системы" aria-busy="true"></section>
+    <footer><span>Размещение: <time id="topologyUpdated">—</time></span><span>Статусы плана: <time id="planUpdated">—</time></span><span id="mapCount"></span></footer>
+    <p class="footnote">Размещение и механизмы обновляет Hermes при изменениях инфраструктуры. Статусы — из того же общего плана; автоматического обнаружения новых сервисов нет.</p>
+    <noscript>Для карты нужен JavaScript. Общий план можно запросить в чате.</noscript>
+  </main>
+  <dialog id="nodeDialog" aria-labelledby="nodeTitle"><div class="dialog-head"><h2 id="nodeTitle"></h2><button id="closeDialog" class="button" type="button" aria-label="Закрыть подробности">Закрыть ×</button></div><div id="nodeDetails"></div></dialog>
+</body>
+</html>

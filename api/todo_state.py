@@ -249,7 +249,7 @@ def emit_todo_state(
     stream_id: Optional[str],
     source: str = "tool",
 ) -> bool:
-    """Emit a ``todo_state`` SSE event when ``name == 'todo'``.
+    """Emit a ``todo_state`` SSE event for ``todo`` and ``todo_list``.
 
     Returns ``True`` if an event was emitted, ``False`` otherwise.
     Always swallows internal errors — emission must never break tool
@@ -257,7 +257,7 @@ def emit_todo_state(
 
     Args:
         put: streaming queue callback; signature ``put(event, data)``.
-        name: tool name from the callback. Skipped when not ``'todo'``.
+        name: exact tool name from the callback (``todo`` or ``todo_list``).
         function_result: raw tool result (JSON string or dict).
         session_id: tag so the frontend can filter cross-session events.
         stream_id: tag so SSE replay can dedupe by stream.
@@ -269,7 +269,7 @@ def emit_todo_state(
     before emission (see :func:`_redact_snapshot`); if redaction fails the
     event is dropped (fail-closed) rather than leaking an unredacted payload.
     """
-    if name != "todo":
+    if name not in ("todo", "todo_list"):
         return False
     try:
         snapshot = parse_todo_tool_result(function_result)

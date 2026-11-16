@@ -12936,6 +12936,19 @@ def _session_attention_summary(session_id: str) -> dict | None:
             "count": clarify_count,
             "severity": "question",
         }
+
+    # Подтверждение истекло, очередь пуста, агент остановился текстом: беседа
+    # всё равно ждёт владельца (OPS-STATE-01).
+    from api import session_waiting
+    from api.models import _active_state_db_path
+
+    if session_waiting.expired_approval_wait(session_id, _active_state_db_path()):
+        return {
+            "kind": "attention",
+            "count": 1,
+            "severity": "question",
+            "reason": "approval_expired",
+        }
     return None
 
 
@@ -16470,6 +16483,14 @@ def handle_get(handler, parsed) -> bool:
     if parsed.path.startswith("/api/") and not _guard_request_session_visibility(handler, parsed, method="GET"):
         return True
 
+    if parsed.path == "/api/sessions/read-state":
+        from api.session_read_state import ReadStateError, get_read_state_payload
+
+        try:
+            return j(handler, get_read_state_payload(parse_qs(parsed.query, keep_blank_values=True)))
+        except ReadStateError as exc:
+            return bad(handler, str(exc), exc.status)
+
     # ── Insights / knowledge status ──
     if parsed.path == "/api/insights":
         return _handle_insights(handler, parsed)
@@ -17921,6 +17942,19 @@ def handle_post(handler, parsed) -> bool:
         if diag:
             diag.finish()
         return True
+
+    if parsed.path == "/api/sessions/read-state":
+        from api.session_read_state import ReadStateError, update_read_state_payload
+
+        try:
+            payload, changed = update_read_state_payload(body)
+        except ReadStateError as exc:
+            return bad(handler, str(exc), exc.status)
+        if changed:
+            from api.session_events import publish_session_list_changed as _publish_read_state_changed
+
+            _publish_read_state_changed("read_state", profile=payload["profile"])
+        return j(handler, payload)
 
     if parsed.path == "/api/escape/authorize":
         return _handle_escape_authorize(handler, parsed, body)

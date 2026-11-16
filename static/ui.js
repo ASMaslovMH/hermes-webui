@@ -9,6 +9,7 @@ const S={session:null,messages:[],entries:[],busy:false,pendingFiles:[],toolCall
 
 function assistantDisplayName(){
   if(S.activeProfile&&S.activeProfile!=='default') return S.activeProfile.charAt(0).toUpperCase()+S.activeProfile.slice(1);
+  if(window.AgentSmithAppearance&&window.AgentSmithAppearance.enabled) return window.AgentSmithAppearance.name;
   return window._botName||'Hermes';
 }
 const INFLIGHT={};  // keyed by session_id while request in-flight
@@ -11062,6 +11063,7 @@ function _setComposerPrimaryButtonIcon(btn,action){
 }
 
 function updateSendBtn(){
+  if(typeof _renderSessionEndActions==='function') _renderSessionEndActions();
   const btn=$('btnSend');
   if(!btn){
     if(typeof _applyBusyComposerPlaceholder==='function') _applyBusyComposerPlaceholder();
@@ -21175,6 +21177,7 @@ function _insertSegmentBlock(seg, html){
   seg.insertAdjacentHTML('beforeend', html);
 }
 function renderMessages(options){
+  if(typeof _renderSessionEndActions==='function') _renderSessionEndActions();
   _lastMessageRenderAt=performance.now();
   // typeof guard: node harnesses extract renderMessages() without its helpers (#6717).
   if(!(options&&options._internalMeasurement) && typeof _resetMessageVirtualMeasurementBurst==='function'){ _resetMessageVirtualMeasurementBurst(); }

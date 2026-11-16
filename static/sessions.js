@@ -901,6 +901,15 @@ function _mergeSessionViewedCounts(disk, cache) {
     }
     const record = _sessionViewedCountRecord(disk[sid]);
     counts[sid] = record;
+    // A renderer's bootstrap count is not user intent. A shared cursor may
+    // replace that exact baseline without letting the disk max-merge revive it.
+    if (typeof _sharedSessionReadIsImplicitBaseline === 'function'
+        && _sharedSessionReadIsImplicitBaseline(sid, record)
+        && Object.prototype.hasOwnProperty.call(cache || {}, sid)
+        && !_sharedSessionReadIsImplicitBaseline(sid, cache[sid])) {
+      counts[sid] = _sessionViewedCountRecord(cache[sid]);
+      changed = true;
+    }
     if (!disk[sid] || typeof disk[sid] !== 'object' || Array.isArray(disk[sid])) changed = true;
   }
   for (const sid of Object.keys(cache || {})) {
@@ -994,7 +1003,254 @@ function _saveSessionViewedCounts() {
   }
 }
 
-function _setSessionViewedCount(sid, messageCount = 0, transcriptGeneration = null) {
+// Shared read cursors are UI metadata, never transcript mutations. Local unread
+// state remains usable offline; only explicit visits enter the durable outbox.
+const SESSION_SHARED_READ_STATE_PREFIX = 'hermes-session-read-state:v1:';
+const _sharedSessionReadStateByProfile = new Map();
+let _sharedSessionReadStateTimer = null;
+const _sharedSessionReadStateWrites = new Map();
+// Keyed by the fetched list payload so apply/defer paths keep their stable signature.
+const _sharedSessionReadRequestsBySessData = new WeakMap();
+// Capture legacy intent before any renderer can create an implicit baseline.
+const _sharedSessionReadLegacySnapshot = _readStoredJsonMap(SESSION_VIEWED_COUNTS_KEY);
+
+function _sharedSessionReadProfile() {
+  return (typeof S !== 'undefined' && S && S.activeProfile) || 'default';
+}
+
+function _sharedSessionReadState(profile = _sharedSessionReadProfile()) {
+  if (!_sharedSessionReadStateByProfile.has(profile)) {
+    const stored = _readStoredJsonMap(SESSION_SHARED_READ_STATE_PREFIX + encodeURIComponent(profile));
+    _sharedSessionReadStateByProfile.set(profile, {
+      pending: stored.pending || {}, shared: stored.shared || {},
+      migration_complete: stored.migration_complete === true,
+      migration: stored.migration || {},
+      baselines: stored.baselines || {},
+    });
+  }
+  return _sharedSessionReadStateByProfile.get(profile);
+}
+
+function _saveSharedSessionReadState(profile) {
+  try {
+    localStorage.setItem(SESSION_SHARED_READ_STATE_PREFIX + encodeURIComponent(profile),
+      JSON.stringify(_sharedSessionReadState(profile)));
+  } catch (_) {} // Private mode/quota: retain this window's in-memory outbox.
+}
+
+function _sharedSessionReadCursor(value) {
+  if (!value || typeof value !== 'object') return null;
+  const cursor = {};
+  for (const key of ['message_count', 'transcript_generation', 'last_message_at']) {
+    const n = Number(value[key] || 0);
+    if (!Number.isFinite(n) || n < 0) return null;
+    cursor[key] = n;
+  }
+  return cursor;
+}
+
+function _sharedSessionReadCursorWins(next, previous) {
+  if (!previous) return true;
+  if (next.transcript_generation !== previous.transcript_generation) {
+    return next.transcript_generation > previous.transcript_generation;
+  }
+  if (next.message_count !== previous.message_count) return next.message_count > previous.message_count;
+  return next.last_message_at > previous.last_message_at;
+}
+
+function _sharedSessionReadRow(sid, rows = _allSessions) {
+  const active = typeof S !== 'undefined' && S && S.session;
+  return (active && active.session_id === sid ? active : null)
+    || (Array.isArray(rows) && rows.find(s => s && s.session_id === sid)) || null;
+}
+
+function _sharedSessionReadCoversRow(row) {
+  if (!row || (row.profile || 'default') !== _sharedSessionReadProfile()) return false;
+  const cursor = _sharedSessionReadState().shared[row.session_id];
+  if (!cursor) return false;
+  const generation = Number(row.transcript_generation) || 0;
+  return cursor.transcript_generation > generation || (
+    cursor.transcript_generation === generation
+    && cursor.message_count >= (Number(row.message_count) || 0)
+    && cursor.last_message_at >= (Number(row.last_message_at) || 0)
+  );
+}
+
+// Server truth: a shared cursor that lags the row means unread on EVERY device.
+// A device-local implicit baseline must never hide it, otherwise one browser
+// shows 0 while another shows N and "read all" has nothing to send. Explicit
+// visits sit in the outbox, so pending counts as the device's own newer intent.
+function _sharedSessionReadLagsRow(row) {
+  if (!row || (row.profile || 'default') !== _sharedSessionReadProfile()) return false;
+  const state = _sharedSessionReadState();
+  const cursor = state.shared[row.session_id];
+  if (!cursor) return false; // No server opinion yet: keep local behaviour.
+  const pending = state.pending[row.session_id];
+  const best = pending && _sharedSessionReadCursorWins(pending, cursor) ? pending : cursor;
+  const generation = Number(row.transcript_generation) || 0;
+  if (best.transcript_generation !== generation) return best.transcript_generation < generation;
+  return best.message_count < (Number(row.message_count) || 0);
+}
+
+function _sharedSessionReadIsImplicitBaseline(sid, value) {
+  const baseline = _sharedSessionReadState().baselines[sid];
+  const record = _sessionViewedCountRecord(value);
+  return !!baseline && record.message_count === baseline.message_count
+    && record.transcript_generation === baseline.transcript_generation;
+}
+
+function _noteSharedSessionReadBaseline(sid, count, generation) {
+  const row = _sharedSessionReadRow(sid);
+  const profile = _sharedSessionReadProfile();
+  if (!row || (row.profile || 'default') !== profile) return;
+  _sharedSessionReadState(profile).baselines[sid] = _sessionViewedCountRecord(count, generation);
+  _saveSharedSessionReadState(profile);
+}
+
+function _queueSharedSessionReadCursor(sid, cursor, profile = _sharedSessionReadProfile()) {
+  const state = _sharedSessionReadState(profile);
+  if (!_sharedSessionReadCursorWins(cursor, state.pending[sid] || state.shared[sid])) return;
+  state.pending[sid] = cursor;
+  _saveSharedSessionReadState(profile);
+  if (typeof setTimeout !== 'function') return;
+  clearTimeout(_sharedSessionReadStateTimer);
+  _sharedSessionReadStateTimer = setTimeout(() => {
+    _sharedSessionReadStateTimer = null;
+    void _flushSharedSessionReadState();
+  }, 300);
+}
+
+function _queueSharedSessionViewedCount(sid, count, generation, lastMessageAt = null) {
+  const row = _sharedSessionReadRow(sid);
+  const profile = _sharedSessionReadProfile();
+  // All-profile lists include foreign rows. Never export their local state under
+  // the active cookie's owner, even when a caller visits one of those rows.
+  if (!row || (row.profile || 'default') !== profile) return;
+  const last = lastMessageAt === null ? Number(row.last_message_at) || 0 : Number(lastMessageAt) || 0;
+  delete _sharedSessionReadState(profile).baselines[sid];
+  _queueSharedSessionReadCursor(sid, {
+    message_count: Math.max(0, count), transcript_generation: generation,
+    last_message_at: count >= (Number(row.message_count) || 0) ? Math.max(0, last) : 0,
+  }, profile);
+}
+
+function _sharedSessionReadRequestOptions(profile) {
+  return {retries: 0, timeoutMs: 5000, timeoutToast: false, redirect401: false};
+}
+
+async function _fetchSharedSessionReadState(profile) {
+  try {
+    return await api('/api/sessions/read-state?profile=' + encodeURIComponent(profile),
+      _sharedSessionReadRequestOptions(profile));
+  } catch (_) { return null; } // Older servers (404), offline and auth loss are optional.
+}
+
+function _applySharedSessionReadState(data, rows, profile) {
+  if (!data || !data.read_states || typeof data.read_states !== 'object'
+      || (data.profile !== undefined && data.profile !== profile)
+      || profile !== _sharedSessionReadProfile()) return false;
+  const state = _sharedSessionReadState(profile);
+  const counts = _getSessionViewedCounts();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (!row || (row.profile || 'default') !== profile) continue;
+    const sid = row.session_id;
+    const incoming = _sharedSessionReadCursor(data.read_states[sid]);
+    if (incoming && _sharedSessionReadCursorWins(incoming, state.shared[sid])) state.shared[sid] = incoming;
+    const cursor = state.shared[sid];
+    if (!cursor) continue; // Absence is not a global unread reset.
+    const baseline = state.baselines[sid];
+    const replacesBaseline = baseline && cursor.transcript_generation >= baseline.transcript_generation
+      && _sharedSessionReadIsImplicitBaseline(sid, counts[sid]);
+    if (replacesBaseline || !Object.prototype.hasOwnProperty.call(counts, sid) || _sessionViewedRecordWins(cursor, counts[sid])) {
+      counts[sid] = _sessionViewedCountRecord(cursor);
+    }
+    if (_sharedSessionReadCoversRow(row)) _clearSessionCompletionUnread(sid, false);
+  }
+  _saveSessionViewedCounts();
+  _saveSharedSessionReadState(profile);
+  return true;
+}
+
+async function _flushSharedSessionReadState(profile = _sharedSessionReadProfile()) {
+  if (profile !== _sharedSessionReadProfile()) return;
+  if (_sharedSessionReadStateWrites.has(profile)) return _sharedSessionReadStateWrites.get(profile);
+  const state = _sharedSessionReadState(profile);
+  if (!Object.keys(state.pending).length) return;
+  const write = (async () => {
+    // A stale/deleted legacy cursor must not hold unrelated visits hostage.
+    // Keep rejected intent, but attempt it only once per flush; retries belong
+    // to the next sidebar refresh. Network/auth failures still stop the drain.
+    const rejected = new Map();
+    const sendBatch = async batch => {
+      if (profile !== _sharedSessionReadProfile()) return false;
+      try {
+        const data = await api('/api/sessions/read-state', {
+          ..._sharedSessionReadRequestOptions(profile), method: 'POST',
+          body: JSON.stringify({profile, records: batch.map(([session_id, cursor]) => ({session_id, ...cursor}))}),
+        });
+        if (!_applySharedSessionReadState(data, _allSessions, profile)) return false;
+        for (const [sid, sent] of batch) {
+          // A newer acknowledgement queued during this POST owns its own revision.
+          if (state.pending[sid] === sent) delete state.pending[sid];
+        }
+        _saveSharedSessionReadState(profile);
+        return true;
+      } catch (error) {
+        if (profile !== _sharedSessionReadProfile()
+            || ![404, 409].includes(Number(error && error.status))) return false;
+        if (batch.length === 1) {
+          rejected.set(batch[0][0], batch[0][1]);
+          return true;
+        }
+        const middle = Math.floor(batch.length / 2);
+        return await sendBatch(batch.slice(0, middle)) && await sendBatch(batch.slice(middle));
+      }
+    };
+    while (profile === _sharedSessionReadProfile()) {
+      const batch = Object.entries(state.pending)
+        .filter(([sid, cursor]) => rejected.get(sid) !== cursor).slice(0, 200);
+      if (!batch.length || !await sendBatch(batch)) return;
+    }
+  })();
+  _sharedSessionReadStateWrites.set(profile, write);
+  try { await write; }
+  finally { _sharedSessionReadStateWrites.delete(profile); }
+}
+
+async function _syncSharedSessionReadState(rows = _allSessions, opts = {}) {
+  const profile = opts.profile || _sharedSessionReadProfile();
+  const state = _sharedSessionReadState(profile);
+  if (profile !== _sharedSessionReadProfile() || (opts.isCurrent && !opts.isCurrent())) return;
+  if (!state.migration_complete) {
+    for (const row of Array.isArray(rows) ? rows : []) {
+      if (!row || (row.profile || 'default') !== profile) continue;
+      const sid = row.session_id;
+      if (!Object.prototype.hasOwnProperty.call(_sharedSessionReadLegacySnapshot, sid)) continue;
+      const legacy = _sessionViewedCountRecord(_sharedSessionReadLegacySnapshot[sid]);
+      if (legacy.transcript_generation !== (Number(row.transcript_generation) || 0)) continue;
+      state.migration[sid] = {...legacy,
+        last_message_at: legacy.message_count >= (Number(row.message_count) || 0)
+          && !_hasSessionCompletionUnread(sid) ? Number(row.last_message_at) || 0 : 0,
+      };
+    }
+    // Persist before baseline render, even if GET fails or this browser reloads
+    // offline. The captured legacy records survive separately until a good GET.
+    state.migration_complete = true;
+    _saveSharedSessionReadState(profile);
+  }
+  const data = await (opts.request || _fetchSharedSessionReadState(profile));
+  if (opts.isCurrent && !opts.isCurrent()) return;
+  if (!_applySharedSessionReadState(data, rows, profile)) return;
+  for (const [sid, cursor] of Object.entries(state.migration)) {
+    _queueSharedSessionReadCursor(sid, cursor, profile);
+  }
+  state.migration = {};
+  _saveSharedSessionReadState(profile);
+  await _flushSharedSessionReadState(profile);
+  if (typeof _repaintSidebarForBackgroundChurn === 'function') _repaintSidebarForBackgroundChurn();
+}
+
+function _setSessionViewedCount(sid, messageCount = 0, transcriptGeneration = null, share = true, lastMessageAt = null) {
   if (!sid) return;
   const counts = _getSessionViewedCounts();
   const next = Number.isFinite(messageCount) ? Number(messageCount) : 0;
@@ -1014,6 +1270,11 @@ function _setSessionViewedCount(sid, messageCount = 0, transcriptGeneration = nu
     || generation > previous.transcript_generation
     || (generation === previous.transcript_generation && next > previous.message_count);
   _clearSessionCompletionUnread(sid, advanced);
+  if (share && typeof _queueSharedSessionViewedCount === 'function') {
+    _queueSharedSessionViewedCount(sid, next, generation, lastMessageAt);
+  } else if (!share && typeof _noteSharedSessionReadBaseline === 'function') {
+    _noteSharedSessionReadBaseline(sid, next, generation);
+  }
 }
 
 function _getSessionCompletionUnread() {
@@ -1504,11 +1765,16 @@ function _forgetObservedStreamingSession(sid) {
 
 function _hasUnreadForSession(s) {
   if (!s || !s.session_id) return false;
+  if (typeof _sharedSessionReadCoversRow === 'function' && _sharedSessionReadCoversRow(s)) {
+    _clearSessionCompletionUnread(s.session_id, false);
+    return false;
+  }
+  if (typeof _sharedSessionReadLagsRow === 'function' && _sharedSessionReadLagsRow(s)) return true;
   if (_hasSessionCompletionUnread(s.session_id)) return true;
   const counts = _getSessionViewedCounts();
   const generation = _sessionTranscriptGenerationForUnread(s.session_id, s.transcript_generation);
   if (!Object.prototype.hasOwnProperty.call(counts, s.session_id)) {
-    _setSessionViewedCount(s.session_id, Number(s.message_count || 0), generation);
+    _setSessionViewedCount(s.session_id, Number(s.message_count || 0), generation, false);
     return false;
   }
   const viewed = _sessionViewedCountRecord(counts[s.session_id]);
@@ -1517,7 +1783,7 @@ function _hasUnreadForSession(s) {
       Number(s.message_count || 0),
       Number(s.transcript_generation_baseline) || 0
     ));
-    _setSessionViewedCount(s.session_id, baseline, generation);
+    _setSessionViewedCount(s.session_id, baseline, generation, false);
     return Number.isFinite(s.message_count) && s.message_count > baseline;
   }
   if (generation < viewed.transcript_generation || !Number.isFinite(s.message_count)) return false;
@@ -1605,6 +1871,7 @@ function _isSessionEffectivelyStreaming(s) {
   return Boolean(s && (
     s.is_streaming ||
     s.cron_running ||
+    s.delegate_running ||
     _hasPendingUserMessageSignal(s) ||
     _isSessionLocallyStreaming(s)
   ));
@@ -2393,7 +2660,7 @@ async function newSession(flash, options={}){
     // Provenance lets the server recover only a deleted inherited path; explicit paths stay strict.
     const switchWs=S._profileSwitchWorkspace;
     S._profileSwitchWorkspace=null;
-    const sessionWs=(!switchWs&&S.session)?S.session.workspace:null;
+    const sessionWs=(!switchWs&&S.session&&!(window._newChatFromDefaultWorkspace&&S._profileDefaultWorkspace))?S.session.workspace:null;
     const boundWs=(options&&options.workspace)||null;
     const inheritWs=boundWs||switchWs||sessionWs||(S._profileDefaultWorkspace||null);
     const reqBody={
@@ -2684,6 +2951,7 @@ async function _switchProfileForSessionLoad(profile){
   try{
     const data=await api('/api/profile/switch',{method:'POST',body:JSON.stringify({name}),timeoutToast:false});
     S.activeProfile=data.active||name;
+    if(typeof _renderSessionEndActions==='function') _renderSessionEndActions();
     S.activeProfileIsDefault=!!data.is_default;
     if(typeof _resetCronUnreadForProfileSwitch==='function'){
       _resetCronUnreadForProfileSwitch();
@@ -2777,6 +3045,7 @@ async function loadSession(sid){
   const _loadGeneration = ++_loadSessionGeneration;
   const _isCurrentLoad = () => _loadingSessionId === sid && _loadSessionGeneration === _loadGeneration;
   _loadingSessionId = sid;
+  if(typeof _renderSessionEndActions==='function') _renderSessionEndActions();
   if(currentSid!==sid&&typeof _uploadPendingFilesSyncProgressForSession==='function')_uploadPendingFilesSyncProgressForSession(sid);
   // Reset scroll state for fresh session navigation — the reader expects to
   // land at the bottom of the new transcript, not wherever a stale unpin flag
@@ -3529,6 +3798,7 @@ async function loadSession(sid){
 
   // Clear the in-flight session marker now that this load has completed (#1060).
   if (_isCurrentLoad()) _loadingSessionId = null;
+  if(typeof _renderSessionEndActions==='function') _renderSessionEndActions();
 
   // Re-acknowledge the visit after the async message-load gap. A deferred
   // sidebar /api/sessions poll can land while _ensureMessagesLoaded is in
@@ -5330,7 +5600,7 @@ function _makeSessionSwipeAffordance(side, icon, label){
   affordance.append(stack);
   return affordance;
 }
-const SESSION_VIRTUAL_ROW_HEIGHT = 52;
+const SESSION_VIRTUAL_ROW_HEIGHT = 80;
 const SESSION_VIRTUAL_BUFFER_ROWS = 12;
 const SESSION_VIRTUAL_THRESHOLD_ROWS = 80;
 let _sessionVirtualScrollList = null;
@@ -6476,6 +6746,9 @@ function _playSessionActionMenuEntrance(menu){
 
 async function _archiveSession(session, archived=true, beforeListRender=null){
   if(_isReadOnlySession(session)){ if(typeof showToast==='function') showToast('Read-only imported sessions cannot be modified.',3000); return false; }
+  const archiveProfile=String(session.profile||S.activeProfile||'default');
+  const activeProfile=String(S.activeProfile||'default');
+  const matchesOwner=s=>s&&s.session_id===session.session_id&&String(s.profile||S.activeProfile||'default')===archiveProfile;
   const reflowPositions=_captureSessionReflowPositions();
   const renderHold=beforeListRender?Promise.resolve().then(beforeListRender):null;
   try{
@@ -6483,14 +6756,14 @@ async function _archiveSession(session, archived=true, beforeListRender=null){
     if(typeof _showAllProfiles!=='undefined'&&_showAllProfiles&&session.profile){_archivePayload.all_profiles=true;_archivePayload.profile=session.profile;}
     const response=await api('/api/session/archive',{method:'POST',body:JSON.stringify(_archivePayload)});
     session.archived=archived;
-    const cached=(_allSessions||[]).find(s=>s&&s.session_id===session.session_id);
+    const cached=(_allSessions||[]).find(matchesOwner);
     if(cached) cached.archived=archived;
-    if(S.session&&S.session.session_id===session.session_id) S.session.archived=archived;
-    try{ if(archived&&session.session_id&&localStorage.getItem('hermes-webui-session')===session.session_id) localStorage.removeItem('hermes-webui-session'); }catch(_){ }
+    if(matchesOwner(S.session)) S.session.archived=archived;
+    try{ if(archived&&String(S.activeProfile||'default')===activeProfile&&session.session_id&&localStorage.getItem('hermes-webui-session')===session.session_id) localStorage.removeItem('hermes-webui-session'); }catch(_){ }
     showToast(session.archived?_sessionArchiveToast(response,session):t('session_restored'));
     if(renderHold) await renderHold;
     if(_showArchived&&!_sessionPrefersReducedMotion()) _sessionSwipeReturnOffsets.set(session.session_id,'0px');
-    _pendingSessionReflowPositions=reflowPositions;
+    _pendingSessionReflowPositions=String(S.activeProfile||'default')===activeProfile?reflowPositions:null;
     _repaintSidebarAfterSessionCompletion(session.session_id);
     void renderSessionList();
     return true;
@@ -7173,6 +7446,12 @@ function _applySessionListPayload(sessData, projData, opts){
     : [];
   _reconcileActiveSessionIdleStateFromList(serverSessions);
   _allSessions = _mergeOptimisticFirstTurnSessions(serverSessions);
+  const sharedRead = typeof _sharedSessionReadRequestsBySessData !== 'undefined'
+    ? _sharedSessionReadRequestsBySessData.get(sessData) : null;
+  if (sharedRead && typeof _syncSharedSessionReadState === 'function') {
+    _sharedSessionReadRequestsBySessData.delete(sessData);
+    void _syncSharedSessionReadState(serverSessions, sharedRead);
+  }
   // Tag the cache with the scope it was loaded under (active profile +
   // all-profiles flag). If a later /api/sessions fails right after a profile
   // switch, the catch path checks this so it won't re-render the PRIOR
@@ -7375,6 +7654,15 @@ async function _runRenderSessionListRefresh(opts, _gen){
   // mid-flight (which increments _cronPollGeneration) invalidates completion
   // marking for this response even if list gen checks already passed.
   const unreadGen = (typeof _cronPollGeneration === 'number') ? _cronPollGeneration : 0;
+  const readProfile = typeof _sharedSessionReadProfile === 'function' ? _sharedSessionReadProfile() : null;
+  const readRequest = typeof _fetchSharedSessionReadState === 'function'
+    ? _fetchSharedSessionReadState(readProfile) : null;
+  const sharedRead = readRequest ? {
+    profile: readProfile, request: readRequest,
+    isCurrent: () => _gen === _renderSessionListGen && !_profileSwitchListEmbargo
+      && readProfile === _sharedSessionReadProfile()
+      && unreadGen === ((typeof _cronPollGeneration === 'number') ? _cronPollGeneration : 0),
+  } : null;
   try{
     if(!($('sessionSearch').value||'').trim()) _contentSearchResults = [];
     const sessionListQS = _sessionListQueryString();
@@ -7396,6 +7684,7 @@ async function _runRenderSessionListRefresh(opts, _gen){
     const {sessData, projData}=await _loadSidebarSessionListPayload(sessionListQS, sessionRequestOpts);
     // Discard stale response — a newer renderSessionList() call superseded us.
     if (_gen !== _renderSessionListGen) return;
+    if (sharedRead && sessData && typeof sessData === 'object') _sharedSessionReadRequestsBySessData.set(sessData, sharedRead);
     // #4671: while a profile switch is mid-flight, drop ANY payload — even one whose
     // generation still matches — because a render that STARTED after the skeleton showed
     // but before the switch response set the new-profile cookie fetched the OLD profile's
@@ -9196,9 +9485,7 @@ function _syncSidebarExpansionForActiveSession(rows, activeSid){
   for(const row of rows||[]){
     const key=_sidebarLineageKeyForRow(row);
     if(!key) continue;
-    if(Array.isArray(row._child_sessions)&&row._child_sessions.some(child=>child&&child.session_id===activeSid)){
-      _expandedChildSessionKeys.add(key);
-    }
+    // Opening a child must not opt the user into showing background processes.
     if(Array.isArray(row._lineage_segments)&&row._lineage_segments.some(seg=>seg&&seg.session_id===activeSid&&seg.session_id!==row.session_id)){
       _expandedLineageKeys.add(key);
     }
@@ -9559,6 +9846,106 @@ function _sessionAttentionState(s){
   const label=(typeof t==='function')?t(labelKey,count):fallback;
   const title=(typeof t==='function')?t(titleKey,count):titleFallback;
   return {kind,count,severity:String(attention.severity||''),label,title};
+}
+
+let _sessionInboxFilter='all';
+let _showChildSessions=false;
+function _sidebarChildRowsExpanded(session){
+  return _showChildSessions||_expandedChildSessionKeys.has(_sidebarLineageKeyForRow(session));
+}
+function _sessionInboxView(rows, filter){
+  if(!_showChildSessions) rows=rows.filter(s=>!_isChildSession(s)&&!s._orphan_child_session);
+  const counts={all:rows.length,attention:0,running:0,unread:0,idle:0};
+  const selected=[];
+  const valid=['attention','running','unread','idle'].includes(filter);
+  for(const s of rows){
+    const kind=_sessionInboxState(s).kind;
+    counts[kind]++;
+    if(!valid||kind===filter) selected.push(s);
+  }
+  return {counts,rows:selected};
+}
+
+function _renderSessionInboxControls(host, counts){
+  // Reuse buttons across polls: do not destroy keyboard focus or a pressed tap.
+  for(const kind of ['all','attention','running','unread']){
+    let button=Array.from(host.children).find(el=>el.dataset.inboxFilter===kind);
+    if(!button){
+      button=document.createElement('button');
+      button.type='button';
+      button.dataset.inboxFilter=kind;
+      const label=document.createElement('span');
+      const count=document.createElement('strong');
+      button.appendChild(label);button.appendChild(count);
+      button.onclick=()=>{
+        _retireProjectPickerForExplicitRepaint();
+        _sessionInboxFilter=_sessionInboxFilter===kind?'all':kind;
+        const list=typeof $==='function'?$('sessionList'):null;
+        if(list) list.scrollTop=0;
+        renderSessionListFromCache();
+      };
+      host.appendChild(button);
+    }
+    button.className='session-inbox-filter inbox-'+kind+(_sessionInboxFilter===kind?' active':'');
+    button.children[0].textContent=t('session_inbox_filter_'+kind);
+    button.children[1].textContent=String(counts[kind]||0);
+    button.setAttribute('aria-pressed',_sessionInboxFilter===kind?'true':'false');
+    button.setAttribute('aria-label',t('session_inbox_filter_'+kind)+': '+String(counts[kind]||0));
+  }
+  let children=Array.from(host.children).find(el=>el.dataset.childSessionsToggle==='true');
+  if(!children){
+    children=document.createElement('button');children.type='button';
+    children.dataset.childSessionsToggle='true';
+    children.onclick=()=>{
+      _retireProjectPickerForExplicitRepaint();
+      _showChildSessions=!_showChildSessions;
+      if(!_showChildSessions) _expandedChildSessionKeys.clear();
+      renderSessionListFromCache();
+    };
+    host.appendChild(children);
+  }
+  children.className='session-inbox-filter session-inbox-children'+(_showChildSessions?' active':'');
+  children.textContent=t(_showChildSessions?'session_children_hide':'session_children_show');
+  children.setAttribute('aria-pressed',String(_showChildSessions));
+}
+
+function _sessionInboxBuckets(rows){
+  const buckets={attention:[],running:[],unread:[],pinned:[],idle:[]};
+  for(const s of rows){
+    const kind=_sessionInboxState(s).kind;
+    buckets[kind==='idle'&&s.pinned?'pinned':kind].push(s);
+  }
+  return buckets;
+}
+
+function _renderSessionInboxStatus(s){
+  const state=_sessionInboxState(s);
+  const row=document.createElement('div');
+  row.className='session-inbox-status inbox-'+state.kind;
+  const badge=document.createElement('span');
+  badge.className='session-inbox-state';
+  const resultLabel=typeof _sessionInboxResultLabel==='function'?_sessionInboxResultLabel(s,state):null;
+  badge.textContent=resultLabel?resultLabel.text:state.label;
+  badge.title=resultLabel?t('session_results_state_hint'):state.label;
+  if(resultLabel) row.dataset.resultKind=resultLabel.kind;
+  row.appendChild(badge);
+  const project=_allProjects.find(p=>p.project_id===s.project_id);
+  const context=document.createElement('span');
+  context.className='session-inbox-context';
+  const count=typeof s.visible_message_count==='number'?s.visible_message_count:s.message_count;
+  context.textContent=project?project.name:(typeof count==='number'?t('session_meta_messages',count):'');
+  context.title=context.textContent;
+  row.appendChild(context);
+  return row;
+}
+
+// Presentation only: never infer a question or completion from message prose.
+function _sessionInboxState(s){
+  const attention=_sessionAttentionState(s)||_sessionAttentionState({attention:s&&s._child_session_attention});
+  if(attention) return {kind:'attention',label:t(attention.kind==='approval'?'session_inbox_approval':attention.kind==='clarify'?'session_inbox_clarify':'session_attention_generic')};
+  if(_isSessionEffectivelyStreaming(s)||!!(s&&s._child_session_streaming)) return {kind:'running',label:t('session_inbox_running')};
+  if(_hasUnreadForSession(s)||!!(s&&s._child_session_has_unread)) return {kind:'unread',label:t('session_inbox_unread')};
+  return {kind:'idle',label:t('session_inbox_idle')};
 }
 
 function _sidebarRowHasVisibleMessages(s, activeSidForSidebar){
@@ -10128,7 +10515,7 @@ function renderSessionListFromCache(){
   if(archivedCount>0||_showArchived){
     const toggle=document.createElement('div');
     toggle.style.cssText='font-size:10px;padding:4px 10px;color:var(--muted);cursor:pointer;text-align:center;opacity:.7;';
-    toggle.textContent=_showArchived?'Hide archived':'Show '+archivedCount+' archived';
+    toggle.textContent=_showArchived?t('session_hide_archived'):t('session_show_archived',archivedCount);
     toggle.onclick=()=>{
       _showArchived=!_showArchived;
       if(_showArchived) _archivedRowsLoadedLimit=SESSION_ARCHIVED_PAGE_SIZE;
@@ -10149,9 +10536,19 @@ function renderSessionListFromCache(){
     list.appendChild(empty);
   }
   const orderedSessions=[...sessions].sort(_sessionSidebarSortCompare);
-  // Separate pinned from unpinned
-  const pinned=orderedSessions.filter(s=>s.pinned);
-  const unpinned=orderedSessions.filter(s=>!s.pinned);
+  const inboxView=_sessionInboxView(orderedSessions,_sessionInboxFilter);
+  const inboxHost=$('sessionInbox');
+  if(inboxHost) _renderSessionInboxControls(inboxHost,inboxView.counts);
+  if(inboxHost&&typeof _renderSessionResultActions==='function') _renderSessionResultActions(inboxHost,orderedSessions);
+  if(typeof _primeSessionResults==='function') _primeSessionResults(orderedSessions);
+  const inboxBuckets=_sessionInboxBuckets(inboxView.rows);
+  const pinned=inboxBuckets.pinned;
+  if(!inboxView.rows.length&&_sessionInboxFilter!=='all'){
+    const empty=document.createElement('div');
+    empty.className='session-empty-note';
+    empty.textContent=t('session_inbox_empty');
+    list.appendChild(empty);
+  }
   // Date grouping: Pinned / Today / Yesterday / This week / Last week / Older
   const now=_serverNowMs();
   // Collapse state: in-memory authority, localStorage as best-effort
@@ -10206,11 +10603,15 @@ function renderSessionListFromCache(){
       if(typeof console!=='undefined'&&console.warn) console.warn('hermes: date-group collapse state could not be persisted', e);
     }
   };
-  // Group sessions by date
   const groups=[];
+  // Running/action/unread pins must not disappear into the ordinary pinned group.
+  const {attention:attentionItems,running:runningItems,unread:doneItems,idle:idleItems}=inboxBuckets;
+  if(attentionItems.length) groups.push({label:t('session_group_needs_action'),items:attentionItems,isStatus:true,statusKind:'attention'});
+  if(runningItems.length) groups.push({label:t('session_group_running'),items:runningItems,isStatus:true,statusKind:'running'});
+  if(doneItems.length) groups.push({label:t('session_group_done'),items:doneItems,isStatus:true,statusKind:'done'});
+  if(pinned.length) groups.push({label:'★ Pinned',items:pinned,isPinned:true});
   let curLabel=null,curItems=[];
-  if(pinned.length) groups.push({label:'\u2605 Pinned',items:pinned,isPinned:true});
-  for(const s of unpinned){
+  for(const s of idleItems){
     const ts=_sessionSortTimestampMs(s);
     const label=_sessionTimeBucketLabel(ts, now);
     if(label!==curLabel){
@@ -10229,7 +10630,7 @@ function renderSessionListFromCache(){
     const s=row.session;
     if(!s||!Array.isArray(s._child_sessions)) continue;
     const key=_sidebarLineageKeyForRow(s);
-    if(!_expandedChildSessionKeys.has(key)&&!searchQueryRaw) continue;
+    if(!_sidebarChildRowsExpanded(s)) continue;
     for(const child of s._child_sessions){
       if(child&&child.session_source==='fork'&&child.session_id&&!_isReadOnlySession(child)){
         _sessionVisibleSidebarIds.push(child.session_id);
@@ -10283,12 +10684,18 @@ function renderSessionListFromCache(){
     const wrapper=document.createElement('div');
     wrapper.className='session-date-group';
     const hdr=document.createElement('div');
-    hdr.className='session-date-header'+(g.isPinned?' pinned':'');
+    hdr.className='session-date-header'+(g.isPinned?' pinned':'')+(g.isStatus?' status-'+g.statusKind:'');
     const caret=document.createElement('span');
     caret.className='session-date-caret';
     caret.textContent='\u25BE'; // down when expanded; rotated right when collapsed
     const label=document.createElement('span');
     label.textContent=g.label;
+    if(g.isStatus){
+      const count=document.createElement('span');
+      count.className='session-status-group-count';
+      count.textContent=String(g.items.length);
+      hdr.appendChild(count);
+    }
     hdr.appendChild(caret);hdr.appendChild(label);
     const body=document.createElement('div');
     body.className='session-date-body';
@@ -10384,7 +10791,7 @@ function renderSessionListFromCache(){
     const attention=_sessionAttentionState(s)||_sessionAttentionState({_child:true,attention:s._child_session_attention});
     const attentionClass=attention?(attention.kind==='approval'?' attention-approval':(attention.kind==='clarify'?' attention-clarify':' attention-attention')):'';
     const readOnly=_isReadOnlySession(s);
-    el.className='session-item'+(isActive?' active':'')+(isActive&&S.session&&S.session._flash?' new-flash':'')+(s.archived?' archived':'')+(ownStreaming?' streaming':'')+(hasUnread?' unread':'')+(attention?' needs-attention':'')+attentionClass;
+    el.className='session-item session-informative'+(isActive?' active':'')+(isActive&&S.session&&S.session._flash?' new-flash':'')+(s.archived?' archived':'')+(ownStreaming?' streaming':'')+(hasUnread?' unread':'')+(attention?' needs-attention':'')+attentionClass;
     const swipeReturnOffset=_sessionSwipeReturnOffsets.get(s.session_id);
     if(swipeReturnOffset!==undefined){
       _sessionSwipeReturnOffsets.delete(s.session_id);
@@ -10597,6 +11004,7 @@ function renderSessionListFromCache(){
     }
     titleRow.appendChild(ts);
     sessionText.appendChild(titleRow);
+    sessionText.appendChild(_renderSessionInboxStatus(s));
     if(density==='detailed'){
       const metaBits=[];
       const msgCount=typeof s.message_count==='number'?s.message_count:0;
@@ -10652,7 +11060,7 @@ function renderSessionListFromCache(){
       }
       sessionText.appendChild(lineageList);
     }
-    if(childCount>0&&Array.isArray(s._child_sessions)&&(_expandedChildSessionKeys.has(lineageKey)||!!searchQueryRaw)){
+    if(childCount>0&&Array.isArray(s._child_sessions)&&_sidebarChildRowsExpanded(s)){
       const childList=document.createElement('div');
       childList.className='session-child-sessions';
       ['pointerdown','pointerup','click','touchstart','touchmove','touchend','touchcancel'].forEach(ev=>childList.addEventListener(ev,e=>e.stopPropagation()));

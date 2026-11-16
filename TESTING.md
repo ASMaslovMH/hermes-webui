@@ -1,5 +1,92 @@
 # Hermes Web UI: Browser Testing Plan
 
+## Unsaved workspace-preview confirmation
+
+Run `./scripts/test.sh tests/test_unsaved_preview_dialog.py` with isolated test
+state. In Russian and English, navigating with a dirty preview must explain
+that unsaved changes will be lost and offer explicit Stay / Leave without
+saving actions. Initial focus belongs to Stay. Stay, the close button, Escape,
+Enter while Stay is focused, and backdrop dismissal preserve the edits; only
+explicit confirmation clears them. Verify desktop and 320 px widths without
+horizontal overflow. The regression harness executes the real translation,
+workspace-navigation and shared-dialog code with a disposable DOM/API fixture.
+
+## Conversation inbox overview
+
+The four controls above the conversation list show All chats, Needs you,
+Running, and New results. Counts describe the currently loaded sidebar rows
+after the existing project, source, archive, and search filters, not a global
+database total. Selecting the active control again returns to All chats; this
+view-only selection resets on page reload and never changes session metadata.
+Rows show a two-line title, an explicit run/attention/unread label, and the
+project name (or message count for an unassigned conversation). "No active run"
+does not claim that the user's task is completed. Active, waiting, and unread
+pinned sessions surface in their respective status group; idle pins stay pinned.
+
+Run `./scripts/test.sh tests/test_session_inbox.py` with isolated test state.
+In a browser, verify desktop and 320/390 px widths, light/dark themes, long
+titles and project names, and touch-sized controls (at least 44 px high).
+Click each filter, combine it with title/content search and project selection,
+then verify zero-result recovery through All chats. Trigger a list refresh
+while a filter button has keyboard focus: the button identity and focus must
+survive. Verify that a running pinned session is still visible under Running,
+and that attention wins over streaming/unread for both parent and child state.
+Scroll a history above the virtualization threshold and confirm that the
+taller rows do not leave blank regions or prevent reaching the final row.
+
+## Cross-device read-state synchronization
+
+Read cursors are WebUI-owned metadata, stored separately from transcripts and
+scoped by resolved profile home. Independent browsers merge cursors through
+`/api/sessions/read-state` during existing sidebar refreshes. Explicit visits
+use a persistent per-profile outbox; pre-existing local counts migrate without
+exporting implicit render-only baselines. Server-side validation remains atomic:
+foreign, missing or future cursors cannot advance shared read state. The browser
+isolates rejected 404/409 records so one obsolete acknowledgement cannot prevent
+unrelated valid visits from reaching other devices. Rejected intent is retained
+for later reconciliation, with no immediate retry loop. Network/auth failures
+stop the drain without dropping pending writes.
+
+Run `./scripts/test.sh tests/test_session_read_state.py
+tests/test_session_read_state_client.py tests/test_session_read_state_http_clients.py`
+with isolated test state. The HTTP-client regression runs production JavaScript
+with independent local stores against the real isolated handler, both with a
+normal outbox and with an obsolete record that must not poison valid reads.
+Verify read-on-phone → desktop zero → reload still zero, stale writes, later new
+answers, and profile ownership. An HTTP 200 on the API or passing synthetic tests
+is not proof that the owner's two browsers have converged: check that separately.
+
+## Completed answers: one-click review and read-all
+
+`Read results` opens latest unread answers for the current filtered sidebar and
+active profile, including eligible fork children, without changing the active
+conversation. Delegated subagent results are excluded: they report to the parent,
+not directly to the user's result inbox. Child process rows in the sidebar are
+hidden by default, including orphan rows; use Show child processes or the
+parent's child-count badge to reveal them. Search and opening a child do not
+implicitly expand child lists. The view toggle resets on page reload and never
+changes conversation metadata. Opening the results dialog does not change the active
+conversation or unread state. `Mark all read` acknowledges only captured,
+unchanged, non-running/non-attention rows. The dialog's `Mark shown answers read`
+acknowledges only loaded non-empty answers: failures remain unread. Open a result
+explicitly to inspect its full transcript; loading an answer does not run the agent.
+
+Success/error/stopped labels use latest-turn structured terminal metadata or a
+matching run-journal ID. Assistant prose, silence, and an old successful turn are
+not evidence. Unknown legacy history says `Review result`. Successful execution
+does not certify business/task success. Result text is rendered as text, not HTML.
+Tail requests use a six-row visible-message window, at most three concurrently;
+background hydration is limited to sixteen recent rows per filtered scope.
+Transcript cache is memory-only, revision/profile scoped, with a 200-entry cap.
+
+Run `./scripts/test.sh tests/test_session_results.py tests/test_session_inbox.py`
+with isolated state, then the unread/cross-client/lineage/attention regressions.
+In a browser at desktop and 320/390 px, verify mixed success/error/legacy/limit/
+fetch-failure cards, retry, Escape/close and focus return, 44 px buttons, no page
+overflow, explicit read-all, and a new turn arriving after opening the dialog.
+Check that running/approval rows and failed-to-load cards remain unread when
+marking shown answers. Verify a later new answer reappears as unread.
+
 ## Project-picker deferred repaint handoff regression
 
 Expand a parent with fork-child menus, open a picker, defer a list repaint,

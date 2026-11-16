@@ -82,6 +82,7 @@ _SIDEBAR_SESSION_RESPONSE_FIELDS = {
     "is_messaging_session",
     "is_streaming",
     "cron_running",
+    "delegate_running",
     "active_stream_id",
     "has_pending_user_message",
     "pending_started_at",
@@ -660,6 +661,48 @@ def _session_list_cache_settings_write_version() -> int:
         return 0
 
 
+_DELEGATE_LIVENESS_WINDOW_SECONDS = 600
+
+
+def _session_list_running_delegate_ids(session_ids: list[str]) -> set[str]:
+    """Return ids of delegated subagent sessions that are still working.
+
+    Delegated children run inside the delegate runner, not a WebUI stream, so
+    they never carry an ``active_stream_id``.  state.db is the only liveness
+    source: the row is open (``ended_at`` NULL) and recently active.  The
+    window bounds the cost of a crashed child whose row was never closed.
+    """
+    if not session_ids:
+        return set()
+    from contextlib import closing
+    from api.agent_sessions import open_state_db_readonly
+
+    db_path = _active_state_db_path()
+    if not db_path.exists():
+        return set()
+    cutoff = time.time() - _DELEGATE_LIVENESS_WINDOW_SECONDS
+    running: set[str] = set()
+    with closing(open_state_db_readonly(db_path)) as conn:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
+        if not {"id", "source", "ended_at", "started_at"}.issubset(cols):
+            return set()
+        activity = (
+            "COALESCE(last_activity_at, started_at)"
+            if "last_activity_at" in cols
+            else "started_at"
+        )
+        for i in range(0, len(session_ids), 500):
+            chunk = session_ids[i:i + 500]
+            marks = ",".join("?" * len(chunk))
+            for row in conn.execute(
+                f"SELECT id FROM sessions WHERE id IN ({marks}) "
+                f"AND source = 'subagent' AND ended_at IS NULL AND {activity} >= ?",
+                [*chunk, cutoff],
+            ):
+                running.add(str(row[0]))
+    return running
+
+
 def _session_list_cache_overlay_runtime_rows(rows: list[dict]) -> list[dict]:
     if not rows:
         return []
@@ -677,6 +720,17 @@ def _session_list_cache_overlay_runtime_rows(rows: list[dict]) -> list[dict]:
         for row in rows
         if isinstance(row, dict) and str(row.get("session_id") or "").strip()
     ]
+    try:
+        subagent_ids = [
+            str(row.get("session_id") or "").strip()
+            for row in rows
+            if isinstance(row, dict)
+            and str(row.get("raw_source") or row.get("source_tag") or "").strip().lower() == "subagent"
+            and str(row.get("session_id") or "").strip()
+        ]
+        running_delegates = _session_list_running_delegate_ids(subagent_ids)
+    except Exception:
+        running_delegates = set()
     live_sessions = {}
     if session_ids:
         with LOCK:
@@ -713,6 +767,7 @@ def _session_list_cache_overlay_runtime_rows(rows: list[dict]) -> list[dict]:
         item["cron_running"] = _session_list_row_cron_running(
             sid, item, cron_job_prefixes
         )
+        item["delegate_running"] = sid in running_delegates
         overlaid.append(item)
     overlaid.sort(key=_session_list_runtime_sort_key, reverse=True)
     return overlaid

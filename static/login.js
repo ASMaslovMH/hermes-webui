@@ -2,6 +2,19 @@
  * Loaded by the /login route. Reads data attributes from the form for
  * i18n strings so the server does not need to inject JS literals.
  */
+// Load the shared cosmetic policy without changing the server's login form,
+// authentication, redirect checks, or password/passkey handling.
+(() => {
+  const own=document.currentScript;
+  if(!own||!own.src) return;
+  const base=new URL('.',own.src);
+  const css=document.createElement('link');
+  css.rel='stylesheet';css.href=new URL('agent-smith/skin.css?v=smith-personal-1',base).href;
+  document.head.appendChild(css);
+  const skin=document.createElement('script');
+  skin.src=new URL('agent-smith/skin.js?v=smith-personal-1',base).href;
+  document.head.appendChild(skin);
+})();
 document.addEventListener('DOMContentLoaded', function () {
   var form = document.getElementById('login-form');
   var input = document.getElementById('pw');

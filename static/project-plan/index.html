@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="same-origin">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'">
+  <title>Общий план · Hermes</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="core.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body data-loading="true" data-loaded="false" data-state="loading">
+  <div class="shell">
+    <header class="topbar">
+      <div>
+        <div class="eyebrow">HERMES <span>/</span> МОНИТОР</div>
+        <h1>Общий план</h1>
+      </div>
+      <nav aria-label="Навигация и обновление">
+        <a class="button quiet" href="../../">К чату <span aria-hidden="true">↗</span></a>
+        <a class="button quiet" href="../llm-tokens/index.html">Лимиты LLM</a>
+        <button id="refresh" class="button" type="button" aria-label="Обновить общий план">Обновить</button>
+      </nav>
+    </header>
+
+    <div class="statusline">
+      <span class="status-dot" aria-hidden="true"></span>
+      <span id="syncStatus" role="status" aria-live="polite">Ожидание серверного плана…</span>
+      <span class="poll-note">Каждые 60 с · только в видимой вкладке</span>
+    </div>
+    <div id="errorBanner" class="error-banner" role="alert" hidden></div>
+
+    <main>
+      <section class="overview" aria-labelledby="overviewTitle">
+        <div class="section-heading">
+          <div>
+            <h2 id="overviewTitle">Сводка плана</h2>
+            <p id="planTitle" class="section-sub">Общий источник для всех устройств</p>
+          </div>
+          <span class="tiny-label">ТОЛЬКО ЧТЕНИЕ</span>
+        </div>
+        <p id="planSummary" class="plan-summary">Данные ещё не получены.</p>
+        <div id="summary" class="summary-grid" aria-label="Статистика задач" aria-busy="true">
+          <p class="empty-text">Ожидание файла плана…</p>
+        </div>
+        <p class="data-note">Прогресс: готовые / все задачи основного плана. Отложенные кандидаты не входят в знаменатель.</p>
+      </section>
+
+      <aside class="source-note" aria-label="Источник и смысл статусов">
+        <span class="tiny-label">ОДИН ОБЩИЙ ПЛАН</span>
+        <p>Источник — серверный файл через авторизованный маршрут WebUI. Он общий для всех устройств; локальных правок и сохранений нет. Статусы обновляет Hermes после подтверждений. Это не автоматическая проверка доступности сервисов.</p>
+      </aside>
+
+      <section class="tasks-section" aria-labelledby="tasksTitle">
+        <div class="section-heading task-heading">
+          <div><h2 id="tasksTitle">Задачи по этапам</h2><p class="section-sub">Строка раскрывает критерии, зависимости и подтверждения.</p></div>
+          <span id="resultCount" class="muted" role="status" aria-live="polite">—</span>
+        </div>
+        <div class="filters">
+          <label for="statusFilter">Статус
+            <select id="statusFilter" disabled>
+              <option value="all">Все статусы</option>
+              <option value="todo">Не начато</option>
+              <option value="in_progress">В работе</option>
+              <option value="blocked">Заблокировано</option>
+              <option value="done">Готово</option>
+              <option value="deferred">Отложено / кандидат</option>
+            </select>
+          </label>
+          <label class="search-label" for="search">Поиск
+            <input id="search" type="search" placeholder="ID, название, описание, ответственный" autocomplete="off" disabled>
+          </label>
+        </div>
+        <div id="tasks" aria-busy="true"><p class="empty-text">Загрузка задач…</p></div>
+      </section>
+
+      <div class="support-grid">
+        <section class="support-section" aria-labelledby="inventoryTitle">
+          <div class="section-heading"><h2 id="inventoryTitle">Что уже есть</h2><span class="tiny-label">ИНВЕНТАРЬ</span></div>
+          <p class="section-sub support-note">Со слов пользователя ≠ проверено. Подтверждения приводятся отдельно.</p>
+          <div id="inventory" class="record-list"><p class="empty-text">Ожидание данных…</p></div>
+        </section>
+        <section class="support-section" aria-labelledby="decisionsTitle">
+          <div class="section-heading"><h2 id="decisionsTitle">Решения и предложения</h2></div>
+          <p class="section-sub support-note">Предложение не означает согласия пользователя.</p>
+          <div id="decisions" class="record-list"><p class="empty-text">Ожидание данных…</p></div>
+        </section>
+      </div>
+
+      <section class="history-section" aria-labelledby="historyTitle">
+        <div class="section-heading"><h2 id="historyTitle">История изменений</h2><span class="tiny-label">ЗАПИСИ ПЛАНА</span></div>
+        <ol id="history" class="history-list"><li class="empty-text">Ожидание данных…</li></ol>
+      </section>
+    </main>
+
+    <footer>
+      <span>Время показано с часовым поясом устройства · без изменения статусов</span>
+      <span id="updatedAt">Версия плана: —</span>
+    </footer>
+    <noscript><p class="error-banner">Для чтения общего плана нужен JavaScript. Перейдите в чат, чтобы запросить план у Hermes.</p></noscript>
+  </div>
+</body>
+</html>
