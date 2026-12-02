@@ -15053,9 +15053,17 @@ def load_settings() -> dict:
         stored.get("theme") if _has_stored_appearance else settings.get("theme"),
         stored.get("skin") if _has_stored_appearance else settings.get("skin"),
     )
-    settings["default_model"] = get_effective_default_model()
+    # Resolve model and provider from ONE fresh snapshot so a config.yaml
+    # revision change is reflected in both (the bare module ``cfg`` alias is
+    # only refreshed by get_config()/get_config_snapshot()).
     try:
-        model_cfg = get_config().get("model", {})
+        _cfg_snap = get_config_snapshot()
+    except Exception:
+        logger.debug("Failed to snapshot config for settings")
+        _cfg_snap = None
+    settings["default_model"] = get_effective_default_model(_cfg_snap)
+    try:
+        model_cfg = (_cfg_snap or {}).get("model", {})
         if isinstance(model_cfg, dict) and model_cfg.get("provider"):
             settings["default_model_provider"] = str(model_cfg.get("provider"))
     except Exception:

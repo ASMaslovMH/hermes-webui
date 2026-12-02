@@ -2,6 +2,7 @@
 (function () {
   'use strict';
   const { connectedProviders, normalizeQuota, estimateTokens, resetTimeline } = window.LlmTokensCore;
+  const Stats = window.LlmTokensStats;
   const $ = id => document.getElementById(id);
   const base = new URL('../../', location.href);
   $('backLink').href = base.href;
@@ -175,8 +176,65 @@
     }).join('');
     $('chart').querySelectorAll('[data-height]').forEach(el => el.style.setProperty('--height', el.dataset.height));
   }
+  // ---- Расход Hermes: независимый блок, читает приватный JSON через statsUrl() ----
+  let statsData = null, statsFailure = '', statsRun = 0;
+  const statsBlocks = ['statsKpis', 'statsFindings', 'statsRoles', 'statsFolders', 'statsProfiles', 'statsModels', 'statsSessions', 'statsChart', 'statsErrors'];
+  const usdText = value => Stats.formatUsd(value);
+  const pct = value => decimals.format(Math.round((Number.isFinite(value) ? value : 0) * 1000) / 10) + '%';
+  function statsClear(message) {
+    statsBlocks.forEach(id => { $(id).innerHTML = ''; });
+    $('statsMeta').textContent = message;
+  }
+  function shareList(rows, label) {
+    if (!rows.length) return '<p class="empty-text">Нет данных за период.</p>';
+    return rows.map(row => `<div class="share-row"><span class="share-label" title="${esc(label(row))}">${esc(label(row))}</span><span class="share-track"><span class="share-fill" data-share="${esc(row.share)}"></span></span><b class="share-sum">${esc(usdText(row.cost))}</b></div>`).join('');
+  }
+  function renderStats() {
+    if (!statsData) { statsClear(statsFailure || 'Статистика ещё не собрана или недоступна'); return; }
+    if (statsData.state === 'invalid') { statsClear('Файл статистики в неизвестном формате'); return; }
+    const view = Stats.rangeView(statsData, $('statsRange').value);
+    if (!view) { statsClear('Файл статистики в неизвестном формате'); return; }
+    $('statsMeta').textContent = `Собрано ${stamp(statsData.generatedAt)} · Дананг (UTC+7)${statsData.historyDays === null ? '' : ' · история ' + number(statsData.historyDays) + ' дн.'}${statsData.state === 'stale' ? ' · устарело' : ''}`;
+    const k = view.kpis;
+    const cards = [
+      ['Эквивалент расхода', usdText(k.cost), 'по ценам API'],
+      ['Запросы', Stats.formatCount(k.requests), `ошибок: ${Stats.formatCount(k.failed)} (${pct(k.errorRate)})`],
+      ['Токены', Stats.formatCount(k.tokens), 'вход + выход + кэш'],
+      ['Доля кэша', pct(k.cacheRate), 'чтение из кэша'],
+      ['Сессии', Stats.formatCount(k.sessions), 'за период']
+    ];
+    if (k.unpriced > 0) cards.push(['Без цены', Stats.formatCount(k.unpriced), 'запросов не оценены']);
+    $('statsKpis').innerHTML = cards.map(([name, value, note]) => `<div class="kpi"><span class="muted">${esc(name)}</span><strong>${esc(value)}</strong><span class="muted">${esc(note)}</span></div>`).join('');
+    $('statsFindings').innerHTML = (view.findings.length ? view.findings.map(f => `<article class="finding finding-${esc(f.severity)}"><div class="finding-body"><h4>${esc(f.title)}</h4>${f.detail ? `<p>${esc(f.detail)}</p>` : ''}<p class="finding-action">${esc(f.action)}</p></div>${f.saving !== null ? `<div class="finding-saving"><strong>${esc(usdText(f.saving))}</strong><span>${esc(f.impactLabel)}</span></div>` : ''}</article>`).join('') : '<p class="empty-text">Замечаний за период нет.</p>') + view.notes.map(note => `<p class="fineprint">${esc(note)}</p>`).join('');
+    $('statsRoles').innerHTML = shareList(view.roles, row => row.label);
+    $('statsFolders').innerHTML = shareList(view.folders, row => row.folder);
+    $('statsProfiles').innerHTML = shareList(view.profiles, row => row.profile);
+    $('statsModels').innerHTML = view.models.length ? view.models.map(m => `<tr><td>${esc(m.model)}</td><td>${esc(m.provider)}</td><td class="number">${esc(Stats.formatCount(m.requests))}</td><td class="number">${esc(Stats.formatCount(m.failed))}</td><td class="number">${esc(Stats.formatCount(m.inputTokens))}</td><td class="number">${esc(Stats.formatCount(m.cacheReadTokens))}</td><td class="number">${esc(Stats.formatCount(m.outputTokens))}</td><td class="number">${m.unpriced > 0 ? 'нет цены' : esc(usdText(m.cost))}</td></tr>`).join('') : '<tr><td colspan="8" class="empty-text">Нет данных за период.</td></tr>';
+    $('statsSessions').innerHTML = statsData.sessions.length ? statsData.sessions.map(s => `<tr><td class="wrap">${esc(s.title)}</td><td>${esc(s.folder)}</td><td class="number">${esc(Stats.formatCount(s.requests))}</td><td class="number">${esc(Stats.formatCount(s.subagents))}</td><td class="number">${esc(usdText(s.cost))}</td></tr>`).join('') : '<tr><td colspan="5" class="empty-text">Нет сессий с ценой.</td></tr>';
+    const hourly = $('statsRange').value === '24h';
+    const barLabel = t => new Date(t).toLocaleString('ru-RU', hourly ? { timeZone: TZ, hour: '2-digit', minute: '2-digit' } : { timeZone: TZ, day: '2-digit', month: '2-digit' });
+    const step = Math.max(1, Math.ceil(view.series.length / 8));
+    $('statsChart').innerHTML = view.series.map((s, index) => `<div class="chart-col" title="${esc(stamp(s.t))} · ${esc(usdText(s.cost))} · запросов: ${esc(number(s.requests))}"><div class="bar-area"><div class="bar${s.errors > 0 ? ' has-errors' : ''}" data-height="${esc(s.height)}"></div></div><span class="chart-label">${index % step === 0 ? esc(barLabel(s.t)) : ''}</span></div>`).join('');
+    $('statsErrors').innerHTML = view.errors.length ? view.errors.map(e => `<div class="stats-error"><time>${esc(stamp(e.t))}</time><b>${esc(e.model)}</b><span class="badge error">${esc(e.reason)}</span><span class="stats-error-msg">${esc(e.message)}</span></div>`).join('') : '<p class="empty-text">Ошибок за период нет.</p>';
+    $('statsSection').querySelectorAll('[data-share]').forEach(el => el.style.setProperty('--share', el.dataset.share));
+    $('statsChart').querySelectorAll('[data-height]').forEach(el => el.style.setProperty('--height', el.dataset.height));
+  }
+  async function loadStats() {
+    const run = ++statsRun;
+    try {
+      const payload = await get(Stats.statsUrl());
+      if (run !== statsRun) return;
+      statsData = Stats.parseStats(payload);
+      statsFailure = '';
+    } catch (_) {
+      if (run !== statsRun) return;
+      statsData = null; statsFailure = '';
+    }
+    renderStats();
+  }
   async function refresh(force = false) {
     const run = ++generation;
+    loadStats();
     document.body.dataset.loading = 'true'; $('refresh').disabled = true; $('addBudget').disabled = true;
     $('syncStatus').textContent = 'Обновляем лимиты и расход…'; banner('');
     try {
@@ -258,6 +316,7 @@
   });
   $('refresh').addEventListener('click', () => refresh(true));
   $('period').addEventListener('change', () => refresh());
+  $('statsRange').addEventListener('change', renderStats);
   $('addBudget').addEventListener('click', openBudget);
   ['cancelDialog', 'closeDialog'].forEach(id => $(id).addEventListener('click', () => $('budgetDialog').close()));
   setInterval(() => { if ($('autoRefresh').checked && !document.hidden && document.body.dataset.loading !== 'true' && !$('budgetDialog').open) refresh(); }, REFRESH_MS);

@@ -8,11 +8,12 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; object-src 'none'; form-action 'none'">
   <title>Лимиты и токены · Hermes</title>
   <link rel="icon" href="../favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=reset-20261111b">
+  <link rel="stylesheet" href="style.css?v=stats-20261125b">
   <link rel="stylesheet" href="../agent-smith/skin.css?v=smith-personal-1">
   <script src="../agent-smith/skin.js?v=smith-personal-1"></script>
-  <script src="core.js?v=reset-20261111b" defer></script>
-  <script src="app.js?v=reset-20261111b" defer></script>
+  <script src="core.js?v=stats-20261125b" defer></script>
+  <script src="stats.js?v=stats-20261125b" defer></script>
+  <script src="app.js?v=stats-20261125b" defer></script>
 </head>
 <body data-loading="true" data-loaded="false">
   <div class="shell">
@@ -37,6 +38,26 @@
           <div class="note-content"><p><span class="badge live">API</span> Проценты, доллары и время сброса получены от провайдера. У OpenRouter показан лимит API-ключа в USD, не баланс всего аккаунта.</p><p><span class="badge error">ЛИМИТ</span> Доступ исчерпан. Показываем ожидаемое восстановление; наступление даты само по себе не подтверждает доступ.</p><p><span class="badge neutral">НЕИЗВЕСТНО</span> Ключ подключён, но численный остаток не доступен. Это не ноль и не безлимит.</p><p><span class="badge estimate">≈ ОЦЕНКА</span> Ориентир по вашему начальному остатку и дальнейшему расходу Hermes. Он не заменяет данные провайдера.</p><p><span class="badge estimate">≈ ТЕМП</span> Прогноз «лимит кончится» — линейная прикидка по расходу внутри окна, не данные провайдера. Все даты — по Дананг (UTC+7).</p><div class="fineprint">Проценты разных окон и аккаунтов не складываются. Размер контекста модели — не остаток подписки. Вызовы LLM для мониторинга не выполняются.</div></div>
         </aside>
       </div>
+      <section id="statsSection" class="stats-section" aria-labelledby="statsTitle">
+        <div class="section-heading"><div><h2 id="statsTitle">Расход Hermes: куда уходит и что поменять</h2><p class="section-sub">Доллары — эквивалент по ценам API, а не списания: подписки оплачены отдельно.</p><p id="statsMeta" class="section-sub">Загрузка статистики…</p></div><label class="period-label" for="statsRange">Период <select id="statsRange"><option value="24h">24 часа</option><option value="7d" selected>7 дней</option><option value="30d">30 дней</option></select></label></div>
+        <div id="statsKpis" class="stats-kpis"></div>
+        <h3 class="stats-h">Что поменять</h3>
+        <div id="statsFindings" class="stats-findings"></div>
+        <div class="stats-grid">
+          <div><h3 class="stats-h">По ролям</h3><div id="statsRoles" class="share-list"></div></div>
+          <div><h3 class="stats-h">По папкам</h3><div id="statsFolders" class="share-list"></div></div>
+          <div><h3 class="stats-h">По профилям</h3><div id="statsProfiles" class="share-list"></div></div>
+        </div>
+        <h3 class="stats-h">Расход по времени</h3>
+        <div id="statsChart" class="chart stats-chart" aria-label="Эквивалент расхода по времени"></div>
+        <h3 class="stats-h">Модели</h3>
+        <div class="table-wrap stats-table"><table><thead><tr><th scope="col">Модель</th><th scope="col">Провайдер</th><th scope="col" class="number">Запросы</th><th scope="col" class="number">Ошибки</th><th scope="col" class="number">Вход</th><th scope="col" class="number">Кэш</th><th scope="col" class="number">Выход</th><th scope="col" class="number">Эквивалент $</th></tr></thead><tbody id="statsModels"></tbody></table></div>
+        <h3 class="stats-h">Дорогие сессии</h3>
+        <p class="section-sub">За всю историю, не зависит от периода; источник — до 500 последних сессий.</p>
+        <div class="table-wrap stats-table"><table><thead><tr><th scope="col">Заголовок</th><th scope="col">Папка</th><th scope="col" class="number">Запросы</th><th scope="col" class="number">Субагенты</th><th scope="col" class="number">Эквивалент $</th></tr></thead><tbody id="statsSessions"></tbody></table></div>
+        <h3 class="stats-h">Последние ошибки</h3>
+        <div id="statsErrors" class="stats-errors"></div>
+      </section>
       <section class="estimates-section" aria-labelledby="estimateTitle">
         <div class="section-heading"><div><h2 id="estimateTitle">Примерный остаток в токенах</h2><p class="section-sub">Необязательный личный ориентир, если вы знаете исходный запас.</p></div><button id="addBudget" class="button quiet" disabled>Задать ориентир</button></div>
         <div id="estimates" class="estimates"><p class="empty-text">Ориентиры не заданы. Подписки не пересчитываются из процентов в токены автоматически.</p></div>
