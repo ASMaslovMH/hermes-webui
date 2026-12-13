@@ -1510,6 +1510,8 @@ def _run_gateway_runs_api_streaming(
         the usage delta and has already adopted the final answer per Fix 3."""
         nonlocal final_text
         state = str(status.get("status") or "").strip().lower()
+        if state == "unknown":
+            return "raise", _discard_unknown_gateway_run(base_url, api_key, run_id, status)
         if state not in _GATEWAY_RUN_TERMINAL_STATUSES:
             return "continue", None
         # Same order as the events relay and the reattach poller: replay steer text the Gateway accepted but the run
@@ -1909,6 +1911,78 @@ _GATEWAY_RUN_TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled", 
 GATEWAY_REATTACH_POLL_INTERVAL = 2.0
 # Consecutive unreachable polls tolerated before the reattached turn is failed (~5 min at 2s).
 GATEWAY_REATTACH_MAX_POLL_FAILURES = 150
+# The Gateway reports ``status: "unknown"`` for a run whose owning process died mid-turn (host reset,
+# crash): the admission is parked and every later turn on that session is refused until it is
+# resolved. ``unknown`` is NOT in _GATEWAY_RUN_TERMINAL_STATUSES (the Gateway keeps it open on purpose),
+# so a poller that only knows terminal statuses spins on it forever. Both pollers instead discard the
+# run once via _resolve_gateway_unknown_run and end the turn with an error.
+GATEWAY_UNKNOWN_RUN_MESSAGE = (
+    "Gateway lost this run when it restarted, so its result is unknown. "
+    "The turn was discarded; send the message again."
+)
+GATEWAY_UNKNOWN_RUN_DISCARD_FAILED_MESSAGE = (
+    "Gateway lost this run when it restarted, and the lost turn could not be discarded: {reason}"
+)
+
+
+def _resolve_gateway_unknown_run(base_url: str, api_key: str, run_id: str, status: dict) -> None:
+    """Discard a lost run: ``POST {base_url}/v1/runs/{run_id}/resolve-unknown``.
+
+    ``status`` is the Gateway run-status payload that reported ``"unknown"``. Request contract:
+    - URL: ``base_url`` without a trailing slash + ``/v1/runs/`` + ``run_id`` percent-quoted with
+      ``safe=""`` + ``/resolve-unknown``; method POST.
+    - Headers: ``Accept: application/json``, ``Content-Type: application/json``, and
+      ``Authorization: Bearer <api_key>`` only when ``api_key`` is non-empty.
+    - JSON body is exactly ``{"admission_id": status["admission_id"],
+      "execution_generation": status["execution_generation"]}`` (values copied unchanged, no other keys).
+    Returns None on a 2xx answer. Raises ``RuntimeError`` (message names the cause: HTTP status code, or
+    the transport error) when the request cannot be sent, the Gateway answers non-2xx, or ``status``
+    lacks ``admission_id`` or ``execution_generation`` (in that case NO request is sent). Never retries,
+    never swallows an error, never follows redirects.
+    """
+    for key in ("admission_id", "execution_generation"):
+        if key not in status:
+            raise RuntimeError(f"Gateway unknown-run status lacks {key}")
+    headers = {"Accept": "application/json", "Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    req = urllib.request.Request(
+        f"{base_url.rstrip('/')}/v1/runs/{urllib.parse.quote(run_id, safe='')}/resolve-unknown",
+        data=json.dumps({
+            "admission_id": status["admission_id"],
+            "execution_generation": status["execution_generation"],
+        }).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
+    try:
+        opener = urllib.request.build_opener(_NoRedirect)
+        with opener.open(req, timeout=GATEWAY_STEER_TIMEOUT_SECS) as response:
+            code = int(getattr(response, "status", getattr(response, "code", 0)) or 0)
+            if not 200 <= code < 300:
+                raise RuntimeError(f"Gateway answered HTTP {code} to resolve-unknown")
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"Gateway answered HTTP {exc.code} to resolve-unknown") from exc
+    except (urllib.error.URLError, OSError, http.client.HTTPException) as exc:
+        raise RuntimeError(f"Gateway resolve-unknown request failed: {exc}") from exc
+
+
+def _discard_unknown_gateway_run(base_url: str, api_key: str, run_id: str, status: dict) -> RuntimeError:
+    """Discard a run the Gateway reports as unknown once; return the error that ends the turn."""
+    try:
+        _resolve_gateway_unknown_run(base_url, api_key, run_id, status)
+    except RuntimeError as exc:
+        error = RuntimeError(GATEWAY_UNKNOWN_RUN_DISCARD_FAILED_MESSAGE.format(reason=str(exc)))
+        error.__cause__ = exc
+        return error
+    return RuntimeError(GATEWAY_UNKNOWN_RUN_MESSAGE)
+
+
 # Streaming watchdog budget (#7978): a connection delivering nothing but
 # keepalive/comment frames for this long is treated as stalled and the durable
 # run status is consulted; keepalives are liveness, not progress. The same
@@ -2099,6 +2173,8 @@ def _await_gateway_run_result(
             cancel_event.wait(GATEWAY_REATTACH_POLL_INTERVAL)
             continue
         state = str(status.get("status") or "").strip().lower()
+        if state == "unknown":
+            raise _discard_unknown_gateway_run(base_url, api_key, run_id, status)
         surface_parked_approval(status)
         if state in _GATEWAY_RUN_TERMINAL_STATUSES:
             _relay_gateway_pending_steer(session_id, status, put_gateway_event)
