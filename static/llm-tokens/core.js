@@ -30,10 +30,12 @@
       const label = String(window.label || 'Лимит');
       // The installed native serializer drops scope, but preserves these labels.
       const model = payload.provider === 'anthropic' ? ({ 'Opus week': 'Opus', 'Sonnet week': 'Sonnet' }[label] || null) : null;
+      const models = Array.isArray(window.models) ? [...new Set(window.models.filter(name => typeof name === 'string').map(name => name.trim()).filter(Boolean))] : [];
       return [{
         label, remaining, used: 100 - remaining, scope: model ? 'model' : 'account', model,
         resetAt: typeof window.reset_at === 'string' && Number.isFinite(Date.parse(window.reset_at)) ? window.reset_at : null,
-        duration: typeof window.limit_window_seconds === 'number' && window.limit_window_seconds > 0 ? window.limit_window_seconds : null
+        duration: typeof window.limit_window_seconds === 'number' && window.limit_window_seconds > 0 ? window.limit_window_seconds : null,
+        ...(models.length ? { models } : {})
       }];
     });
     const blocking = windows.filter(window => window.remaining === 0 && window.scope === 'account');
@@ -88,12 +90,15 @@
   // card read through `anthropic`. Other profiles may point the plugin at their own Claude config
   // directory, so there the plugin keeps its own card and no quota is borrowed.
   const claudeSubscriptionPlugin = id => /^claude-subscription-directsdk(-experimental)?$/.test(id);
+  const antigravitySubscriptionPlugin = id => /^antigravity-subscription-directsdk(-experimental)?$/.test(id);
   function connectedProviders(payload = {}, confirmedQuotas = {}, options = {}) {
     const sharedLogin = Boolean(options) && options.sharedClaudeLogin === true;
     const canonical = id => id === 'google' ? 'gemini' : sharedLogin && claudeSubscriptionPlugin(id) ? 'anthropic' : id;
     const rows = new Map();
     for (const provider of Array.isArray(payload.providers) ? payload.providers : []) {
       if (!provider || typeof provider.id !== 'string') continue;
+      // Antigravity quota is shown by the single 'antigravity' card (withAntigravity); the plugin card is redundant.
+      if (antigravitySubscriptionPlugin(provider.id)) continue;
       const quota = confirmedQuotas[provider.id];
       const claudeCode = provider.id === 'anthropic' && quota && quota.known === true && quota.source === 'oauth_usage_api';
       const subscriptionPlugin = sharedLogin && provider.has_key === true && claudeSubscriptionPlugin(provider.id);
@@ -170,5 +175,13 @@
     }
     return rows.sort((a, b) => (a.msLeft === null) - (b.msLeft === null) || (a.msLeft - b.msLeft) || a.provider.localeCompare(b.provider));
   }
-  return { normalizeQuota, connectedProviders, estimateTokens, windowSeconds, paceForecast, resetTimeline };
+  function withAntigravity(providers) {
+    const list = Array.isArray(providers) ? providers.slice() : [];
+    if (!list.some(p => p && p.id === 'antigravity')) {
+      list.push({ id: 'antigravity', name: 'Antigravity', connection: 'agy-cli', active: false, models: [] });
+    }
+    return list;
+  }
+
+  return { normalizeQuota, connectedProviders, withAntigravity, estimateTokens, windowSeconds, paceForecast, resetTimeline };
 });

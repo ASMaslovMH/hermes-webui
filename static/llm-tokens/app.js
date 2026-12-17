@@ -1,7 +1,7 @@
 /* Native Hermes WebUI monitor. All remote operations are same-origin GETs. */
 (function () {
   'use strict';
-  const { connectedProviders, normalizeQuota, estimateTokens, resetTimeline } = window.LlmTokensCore;
+  const { connectedProviders, withAntigravity, normalizeQuota, estimateTokens, resetTimeline } = window.LlmTokensCore;
   const Stats = window.LlmTokensStats;
   const $ = id => document.getElementById(id);
   const base = new URL('../../', location.href);
@@ -61,7 +61,9 @@
     const meter = expired ? '' : `<div class="meter ${level}" role="progressbar" aria-label="${esc(label)}: осталось" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${window.remaining}" data-fill="${window.remaining / 100}"><div class="meter-fill"></div></div>`;
     const reset = window.resetAt ? `<time datetime="${esc(window.resetAt)}" title="${esc(new Date(window.resetAt).toISOString())}">${esc(stamp(window.resetAt))}</time>` : 'не сообщается';
     const modelLimit = !expired && window.scope === 'model' && window.remaining === 0 ? '<div class="reset">Лимит модели исчерпан</div>' : '';
-    return `<div class="window"><div class="window-label"><span>${esc(label)}</span><strong class="percent">${expired ? '—' : esc(decimals.format(window.remaining)) + '%'}<small>${expired ? 'обновить данные' : 'осталось'}</small></strong></div>${meter}${modelLimit}<div class="reset">${expired ? 'Данные устарели · сброс ' : 'Сброс '}${reset}${window.resetAt && Date.parse(window.resetAt) > Date.now() ? ' · через ' + esc(span(Date.parse(window.resetAt) - Date.now())) : ''}</div></div>`;
+    const showModels = Array.isArray(window.models) && window.models.length > 0;
+    const models = showModels ? `<div class="reset">Модели: ${esc(window.models.join(', '))}</div>` : '';
+    return `<div class="window"><div class="window-label"><span>${esc(label)}</span><strong class="percent">${expired ? '—' : esc(decimals.format(window.remaining)) + '%'}<small>${expired ? 'обновить данные' : 'осталось'}</small></strong></div>${meter}${modelLimit}${models}<div class="reset">${expired ? 'Данные устарели · сброс ' : 'Сброс '}${reset}${window.resetAt && Date.parse(window.resetAt) > Date.now() ? ' · через ' + esc(span(Date.parse(window.resetAt) - Date.now())) : ''}</div></div>`;
   }
   const dollars = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const smallDollars = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 6 });
@@ -121,8 +123,9 @@
     $('providers').innerHTML = providers.length ? providers.map(provider => {
       const snapshot = provider.quota;
       const claudeCode = provider.connection === 'claude-code';
-      const subtitle = [snapshot && snapshot.plan, claudeCode ? 'Подписка · Claude Code' : null, provider.active ? 'Текущий провайдер' : claudeCode ? null : 'Подключён в Hermes'].filter(Boolean).join(' · ');
-      const marks = { 'openai-codex': 'O', gemini: 'G', solstice: 'S', anthropic: 'C', nous: 'N', openrouter: 'OR' };
+      const agyCli = provider.connection === 'agy-cli';
+      const subtitle = [snapshot && snapshot.plan, claudeCode ? 'Подписка · Claude Code' : null, agyCli ? 'Подписка · Antigravity CLI' : null, provider.active ? 'Текущий провайдер' : (claudeCode || agyCli) ? null : 'Подключён в Hermes'].filter(Boolean).join(' · ');
+      const marks = { 'openai-codex': 'O', gemini: 'G', solstice: 'S', anthropic: 'C', nous: 'N', antigravity: 'A', openrouter: 'OR' };
       const identity = `<div class="provider-identity"><span class="provider-mark" aria-hidden="true">${esc(marks[provider.id] || provider.name.slice(0, 2))}</span><div><h3>${esc(provider.name)}</h3><div class="provider-sub">${esc(subtitle)}</div></div></div>`;
       if (!snapshot || !snapshot.known) {
         const error = snapshot && snapshot.state === 'error';
@@ -247,7 +250,7 @@
       const previous = nextProfile === profile ? new Map(providers.map(provider => [provider.id, provider.quota])) : new Map();
       profile = nextProfile; $('profileName').textContent = profile; loadBudgets();
       const sharedClaudeLogin = profile === 'default';
-      providers = connectedProviders(providerResult.value, sharedClaudeLogin ? { anthropic: previous.get('anthropic') } : {}, { sharedClaudeLogin });
+      providers = withAntigravity(connectedProviders(providerResult.value, sharedClaudeLogin ? { anthropic: previous.get('anthropic') } : {}, { sharedClaudeLogin }));
       providers.forEach(provider => { provider.quota = previous.get(provider.id); });
       usage = usageResult.status === 'fulfilled' && Array.isArray(usageResult.value.models) ? usageResult.value : null;
       history = historyResult.status === 'fulfilled' && Array.isArray(historyResult.value.models) ? historyResult.value : null;
@@ -270,7 +273,7 @@
       if (run !== generation) return;
       const byId = new Map(quotaProviders.map((id, index) => [id, snapshots[index]]));
       const claude = byId.get('anthropic');
-      providers = connectedProviders(providerResult.value, sharedClaudeLogin ? { anthropic: claude && claude.known ? claude : previous.get('anthropic') } : {}, { sharedClaudeLogin });
+      providers = withAntigravity(connectedProviders(providerResult.value, sharedClaudeLogin ? { anthropic: claude && claude.known ? claude : previous.get('anthropic') } : {}, { sharedClaudeLogin }));
       providers.forEach(provider => { provider.quota = byId.get(provider.id); });
       renderProviders();
       const failed = providers.filter(provider => provider.quota.state === 'error' || provider.quota.stale).length;

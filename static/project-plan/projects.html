@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <meta name="referrer" content="same-origin">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'">
+  <title>Проекты · Hermes</title>
+  <link rel="stylesheet" href="projects.css">
+  <script src="projects-core.js" defer></script>
+  <script src="projects.js" defer></script>
+</head>
+<body data-loaded="false">
+  <main class="shell">
+    <header>
+      <div class="title"><p class="eyebrow">HERMES / ПРОЕКТЫ</p><h1>Проекты</h1><p class="sub">Каталог всего, что запущено и лежит в системе: статус, доступ и где искать.</p></div>
+      <nav aria-label="Навигация"><a class="button quiet" href="../../">К чату ↗</a><a class="button quiet" href="map.html">Карта системы</a><a class="button quiet" href="index.html">Общий план</a><button class="button" id="refresh" type="button">Обновить</button></nav>
+      <div id="summary" class="summary"></div>
+    </header>
+    <div class="statusline"><span id="syncStatus" role="status" aria-live="polite">Загрузка каталога…</span><span>Чтение раз в минуту · Дананг, UTC+7</span></div>
+    <div id="errorBanner" role="alert" hidden></div>
+    <section id="attention" class="attention" aria-label="Требует внимания" hidden></section>
+    <div class="toolbar">
+      <input id="search" type="search" placeholder="Поиск по проектам" aria-label="Поиск по проектам">
+      <div id="filters" role="group" aria-label="Фильтры"></div>
+    </div>
+    <div id="groups" aria-busy="true"></div>
+    <footer><span>Реестр: <time id="registryUpdated"></time></span><span>Статус: <time id="statusUpdated"></time></span></footer>
+    <noscript><p>Для работы каталога нужен JavaScript.</p></noscript>
+  </main>
+</body>
+</html>

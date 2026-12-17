@@ -24,6 +24,8 @@ account_limits dict (always exactly these keys)
     provider "antigravity", source "agy_cli_usage", title "Antigravity", plan None,
     windows [...], details [], available bool, unavailable_reason str | None, fetched_at "YYYY-MM-DDTHH:MM:SSZ"
 Each window: {"label", "used_percent", "remaining_percent", "reset_at", "detail": None, "limit_window_seconds"}.
+If the group's "description" is a string starting with "Models within this group:", every window of that group also gets
+"models": the deduplicated, comma-separated model names after the colon (a separate list per window); otherwise there is no "models" key.
 
 parse_usage(stdout, *, fetched_at) -> dict          # never raises
     1. `stdout` must be JSON; top level a dict with status == "SUCCESS" and command.data.groups a list.
@@ -62,9 +64,13 @@ reset_cache() -> None    # drops the cached result (used by tests)
 """
 from __future__ import annotations
 
+import json
+import os
 import subprocess
+import tempfile
+import threading
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -75,8 +81,133 @@ WINDOW_SECONDS = {"5h": 18000, "weekly": 604800}
 WINDOW_LABELS = {"5h": "5 часов", "weekly": "Неделя"}
 
 
+_LOCK = threading.Lock()
+_CACHE: dict[str, Any] = {"at": None, "value": None}
+
+
+def _fmt(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _result(fetched_at: datetime, windows: list, reason: str | None) -> dict[str, Any]:
+    return {
+        "provider": "antigravity",
+        "source": "agy_cli_usage",
+        "title": "Antigravity",
+        "plan": None,
+        "windows": windows,
+        "details": [],
+        "available": reason is None,
+        "unavailable_reason": reason,
+        "fetched_at": _fmt(fetched_at),
+    }
+
+
+def _parse_reset(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    try:
+        return _fmt(dt)
+    except (OverflowError, ValueError, OSError):
+        return None
+
+
+_MODELS_PREFIX = "Models within this group:"
+
+
+def _group_models(description: Any) -> list[str]:
+    if not isinstance(description, str) or not description.strip().startswith(_MODELS_PREFIX):
+        return []
+    names = (part.strip() for part in description.strip()[len(_MODELS_PREFIX):].split(","))
+    return list(dict.fromkeys(name for name in names if name))
+
+
 def parse_usage(stdout: str, *, fetched_at: datetime) -> dict[str, Any]:
-    raise NotImplementedError
+    try:
+        doc = json.loads(stdout)
+        groups = doc["command"]["data"]["groups"] if doc.get("status") == "SUCCESS" else None
+    except Exception:
+        groups = None
+    if not isinstance(groups, list):
+        return _result(fetched_at, [], "invalid_agy_output")
+    windows: list[dict[str, Any]] = []
+    for group in groups:
+        if not isinstance(group, dict):
+            continue
+        name = group.get("name")
+        if not isinstance(name, str) or not name.strip():
+            continue
+        stripped = name.strip()
+        short = stripped[: -len(" Models")].strip() if stripped.endswith(" Models") else stripped
+        short = short or stripped
+        buckets = group.get("buckets")
+        if not isinstance(buckets, list):
+            continue
+        models = _group_models(group.get("description"))
+        by_window: dict[str, list[dict[str, Any]]] = {w: [] for w in WINDOW_SECONDS}
+        for bucket in buckets:
+            if not isinstance(bucket, dict):
+                continue
+            window = bucket.get("window")
+            if not isinstance(window, str) or window not in WINDOW_SECONDS:
+                continue
+            frac = bucket.get("remaining_fraction")
+            if isinstance(frac, bool) or not isinstance(frac, (int, float)) or not 0 <= frac <= 1:
+                continue
+            reset_at = _parse_reset(bucket.get("reset_time"))
+            if reset_at is None:
+                continue
+            remaining = round(frac * 100, 2)
+            entry = {
+                "label": f"{short} · {WINDOW_LABELS[window]}",
+                "used_percent": round(100 - remaining, 2),
+                "remaining_percent": remaining,
+                "reset_at": reset_at,
+                "detail": None,
+                "limit_window_seconds": WINDOW_SECONDS[window],
+            }
+            if models:
+                entry["models"] = list(models)
+            by_window[window].append(entry)
+        for window in WINDOW_SECONDS:  # dict order: 5h, then weekly
+            windows.extend(by_window[window])
+    if not windows:
+        return _result(fetched_at, [], "no_usage_windows")
+    return _result(fetched_at, windows, None)
+
+
+def _run_agy(run: Callable[..., Any], now: Callable[[], float], agy_bin: Path) -> dict[str, Any]:
+    fetched_at = datetime.fromtimestamp(now(), timezone.utc)
+    try:
+        with tempfile.TemporaryDirectory() as cwd:
+            completed = run(
+                [str(agy_bin), "-p", "/usage", "--print-timeout", "30s", "--output-format", "json"],
+                capture_output=True,
+                text=True,
+                timeout=RUN_TIMEOUT_SECONDS,
+                check=False,
+                stdin=subprocess.DEVNULL,
+                cwd=cwd,
+                env=dict(os.environ),
+            )
+    except subprocess.TimeoutExpired:
+        return _result(fetched_at, [], "agy_timeout")
+    except OSError:
+        return _result(fetched_at, [], "agy_not_installed")
+    except Exception:
+        return _result(fetched_at, [], "agy_failed")
+    if completed.returncode != 0:
+        return _result(fetched_at, [], f"agy_exit_{completed.returncode}")
+    return parse_usage(completed.stdout, fetched_at=fetched_at)
 
 
 def fetch_account_limits(
@@ -86,8 +217,22 @@ def fetch_account_limits(
     now: Callable[[], float] = time.time,
     agy_bin: Path = AGY_BIN,
 ) -> dict[str, Any]:
-    raise NotImplementedError
+    try:
+        with _LOCK:
+            if not refresh and _CACHE["value"] is not None:
+                if now() - _CACHE["at"] < CACHE_SECONDS:
+                    return _CACHE["value"]
+            started = now()
+            result = _run_agy(run, now, agy_bin)
+            if result["available"]:
+                _CACHE["at"] = started
+                _CACHE["value"] = result
+            return result
+    except Exception:
+        return _result(datetime.now(timezone.utc), [], "agy_failed")
 
 
 def reset_cache() -> None:
-    raise NotImplementedError
+    with _LOCK:
+        _CACHE["at"] = None
+        _CACHE["value"] = None

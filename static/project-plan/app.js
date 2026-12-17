@@ -268,6 +268,7 @@
       const plan = core.validatePlan(data);
       currentPlan = plan;
       render(plan);
+      if (typeof CustomEvent === 'function' && typeof document.dispatchEvent === 'function') document.dispatchEvent(new CustomEvent('project-plan:loaded', {detail: {plan}}));
       ui.errorBanner.hidden = true;
       ui.errorBanner.textContent = '';
       ui.syncStatus.textContent = 'Общий план получен · авторизованный источник WebUI';

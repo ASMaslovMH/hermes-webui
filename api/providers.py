@@ -57,6 +57,9 @@ from api.config import (
     invalidate_models_cache,
     reload_config,
 )
+
+_PROVIDER_DISPLAY = {**_PROVIDER_DISPLAY, "antigravity": "Antigravity"}
+_QUOTA_ONLY_PROVIDER_IDS = frozenset({"antigravity"})
 from api.plugin_providers import (
     effective_provider_display_name,
     effective_provider_env_var,
@@ -2494,6 +2497,22 @@ def get_provider_quota(provider_id: str | None = None, *, refresh: bool = False)
         }
 
     display_name = effective_provider_display_name(provider, _PROVIDER_DISPLAY)
+    if provider == "antigravity":
+        import api.antigravity_quota as aq
+
+        limits = aq.fetch_account_limits(refresh=refresh)
+        available = bool(limits.get("available") is True)
+        return {
+            "ok": available,
+            "provider": "antigravity",
+            "display_name": "Antigravity",
+            "supported": True,
+            "status": "available" if available else "unavailable",
+            "label": "Antigravity",
+            "quota": None,
+            "account_limits": limits,
+            "message": "Antigravity account limits loaded." if available else f"Antigravity account limits are unavailable. {limits.get('unavailable_reason')}",
+        }
     if provider in _ACCOUNT_USAGE_PROVIDERS:
         return _provider_account_usage_status(provider, display_name, refresh=refresh)
 
@@ -3000,6 +3019,7 @@ def get_providers() -> dict[str, Any]:
 
     # Add OAuth providers even if not in _PROVIDER_DISPLAY
     known_ids.update(_OAUTH_PROVIDERS)
+    known_ids -= _QUOTA_ONLY_PROVIDER_IDS
 
     for pid in sorted(known_ids):
         # Named custom cards come from the read view below, never the raw

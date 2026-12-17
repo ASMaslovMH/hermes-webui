@@ -2717,8 +2717,19 @@ window.renderTranscript=function(container, messages, opts){
   window._voiceModeDeactivate=_deactivate;
   window._voiceModeImmediateSend=_voiceModeSend;
 })();
+// True when new chats must start in the settings default workspace.
+function _newChatPinsDefaultWorkspace(){
+  return window._newChatFromDefaultWorkspace===true
+    && typeof window._settingsDefaultWorkspace==='string'
+    && window._settingsDefaultWorkspace!=='';
+}
 function _currentSessionIsReusableEmptyChat(){
   if(!S.session) return false;
+  // An empty chat in a foreign workspace is not reused when the default is pinned.
+  if(_newChatPinsDefaultWorkspace()
+    && typeof S.session.workspace==='string' && S.session.workspace!==''
+    && S.session.workspace!==window._settingsDefaultWorkspace
+    && (typeof _activeProject==='undefined' || !_activeProject)) return false;
   const hasVisibleMessages=Array.isArray(S.messages)
     && S.messages.some(m=>m&&m.role&&m.role!=='tool');
   return (S.session.message_count||0)===0
@@ -4104,6 +4115,8 @@ window._mirrorSpeechSettingsFromServer=_mirrorSpeechSettingsFromServer;
     // Persist default workspace so the blank new-chat page can show it
     // and workspace actions (New file/folder) work before the first session (#804).
     if(s.default_workspace) S._profileDefaultWorkspace=s.default_workspace;
+    // Remember the settings default so /api/profile/active cannot override it.
+    window._settingsDefaultWorkspace=s.default_workspace||null;
     window._showTokenUsage=!!s.show_token_usage;
     window._showQuotaChip=s.show_quota_chip===true;
     window._quotaChipWindow=_normalizeQuotaChipWindow(s.quota_chip_window);
@@ -4415,7 +4428,7 @@ window._mirrorSpeechSettingsFromServer=_mirrorSpeechSettingsFromServer;
       const p = await loadActiveProfile();
       if (p && typeof p === 'object' && typeof p.name === 'string') {
         _bootActiveProfileUnauthRedirectBudget.clearAttempted(markerStorage);
-        if (p.default_workspace) S._profileDefaultWorkspace = p.default_workspace;
+        if (p.default_workspace && !_newChatPinsDefaultWorkspace()) S._profileDefaultWorkspace = p.default_workspace;
         return {status: 'resolved', profile: p.name || 'default', isDefault: !!p.is_default};
       }
       if (p === undefined && !alreadyAttempted) {

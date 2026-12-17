@@ -7,9 +7,12 @@
   <meta name="referrer" content="same-origin">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'">
   <title>Общий план · Hermes</title>
-  <link rel="stylesheet" href="style.css">
-  <script src="core.js" defer></script>
-  <script src="app.js" defer></script>
+  <link rel="stylesheet" href="style.css?v=e1c0871b4a">
+  <link rel="stylesheet" href="questions.css?v=3c52e196e4">
+  <script src="core.js?v=a6a7fd6494" defer></script>
+  <script src="app.js?v=7ac3ed0975" defer></script>
+  <script src="questions-core.js?v=6861343347" defer></script>
+  <script src="questions.js?v=65d30f3106" defer></script>
 </head>
 <body data-loading="true" data-loaded="false" data-state="loading">
   <div class="shell">
@@ -48,9 +51,34 @@
         <p class="data-note">Прогресс: готовые / все задачи основного плана. Отложенные кандидаты не входят в знаменатель.</p>
       </section>
 
+      <section id="questions" class="questions-section" aria-labelledby="questionsTitle">
+        <h2 id="questionsTitle">Вопросы к вам</h2>
+        <p id="qStatus" role="status" aria-live="polite">Загрузка вопросов…</p>
+        <div id="qBanner" role="alert" hidden></div>
+        <div id="qToolbar">
+          <span id="qCounts"></span>
+          <label for="qFilter">Показать
+            <select id="qFilter">
+              <option  value="all">Все</option>
+              <option  value="unanswered">Без ответа</option>
+              <option  value="answered">С ответом</option>
+              <option  value="soon">Срок ≤ 7 дней</option>
+            </select>
+          </label>
+          <button id="qAcceptAll" type="button">Принять рекомендации (0)</button>
+          <button id="qRunWorker" type="button">Запустить воркера (0)</button>
+          <div id="qWorker" aria-live="polite"></div>
+        </div>
+        <div id="qList"></div>
+        <details id="qProcessed" hidden>
+          <summary>Обработанные ответы</summary>
+          <div id="qProcessedList"></div>
+        </details>
+      </section>
+
       <aside class="source-note" aria-label="Источник и смысл статусов">
         <span class="tiny-label">ОДИН ОБЩИЙ ПЛАН</span>
-        <p>Источник — серверный файл через авторизованный маршрут WebUI. Он общий для всех устройств; локальных правок и сохранений нет. Статусы обновляет Hermes после подтверждений. Это не автоматическая проверка доступности сервисов.</p>
+        <p>Источник — серверный файл через авторизованный маршрут WebUI. Он общий для всех устройств; локальных правок и сохранений нет. Статусы обновляет Hermes после подтверждений. Это не автоматическая проверка доступности сервисов. Исключение: блок «Вопросы к вам» сохраняет ваши ответы на сервере.</p>
       </aside>
 
       <section class="tasks-section" aria-labelledby="tasksTitle">
